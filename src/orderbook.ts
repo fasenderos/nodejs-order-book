@@ -824,7 +824,7 @@ export class OrderBook {
 		}
 
 		// If IOC order was not matched completely remove from the order book
-		if (timeInForce === TimeInForce.IOC && response.quantityLeft > 0) {
+		if (timeInForce === TimeInForce.IOC && quantityToTrade > 0) {
 			this._cancelOrder(orderID, true);
 		}
 		return order;
@@ -841,6 +841,9 @@ export class OrderBook {
 			this._marketPrice,
 		);
 		if (pendingOrders.length > 0) {
+			// The stop orders write to the same response, but quantityLeft belongs to
+			// the order that triggered them
+			const { quantityLeft } = response;
 			const toBeExecuted: StopOrder[] = [];
 			// Before get all orders to be executed and clean up the stop queue
 			// in order to avoid that an executed limit/market order run against
@@ -884,6 +887,7 @@ export class OrderBook {
 				}
 				response.activated.push(stopOrder.toObject());
 			});
+			response.quantityLeft = quantityLeft;
 		}
 	};
 

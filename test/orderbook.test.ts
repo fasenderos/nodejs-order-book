@@ -2033,3 +2033,63 @@ void test("test snapshot keeps OCO link and postOnly", () => {
 		ErrorMessages.LIMIT_ORDER_POST_ONLY,
 	);
 });
+
+// Regression tests for #607: triggered stop orders share the response of the
+// order that triggered them, and must not alter how its remainder is handled.
+const bookWithMarketPrice = () => {
+	const ob = new OrderBook();
+	ob.limit({ id: "s1", side: Side.SELL, size: 1, price: 100 });
+	ob.market({ side: Side.BUY, size: 1 });
+	ob.limit({ id: "s2", side: Side.SELL, size: 1, price: 105 });
+	ob.limit({ id: "s3", side: Side.SELL, size: 5, price: 110 });
+	return ob;
+};
+
+void test("IOC remainder is cancelled when its trade triggers a stop order", () => {
+	const ob = bookWithMarketPrice();
+	ob.stopMarket({ side: Side.BUY, size: 2, stopPrice: 104 });
+	const response = ob.limit({
+		id: "ioc",
+		side: Side.BUY,
+		size: 3,
+		price: 105,
+		timeInForce: TimeInForce.IOC,
+	});
+	assert.equal(response.err, null);
+	assert.equal(response.activated.length, 1);
+	assert.equal(ob.order("s3")?.size, 3);
+	assert.equal(ob.order("ioc"), undefined);
+	assert.equal(response.quantityLeft, 2);
+});
+
+void test("triggered IOC stop limit without a match does not rest in the book", () => {
+	const ob = bookWithMarketPrice();
+	ob.stopLimit({
+		id: "stop-ioc",
+		side: Side.BUY,
+		size: 2,
+		price: 106,
+		stopPrice: 104,
+		timeInForce: TimeInForce.IOC,
+	});
+	const response = ob.market({ side: Side.BUY, size: 1 });
+	assert.equal(response.activated.length, 1);
+	assert.equal(ob.order("stop-ioc"), undefined);
+});
+
+void test("quantityLeft is the taker's own when a stop order is triggered", () => {
+	// Limit order partially filled, stop order fully filled
+	const limit = bookWithMarketPrice();
+	limit.stopMarket({ side: Side.BUY, size: 2, stopPrice: 104 });
+	assert.equal(
+		limit.limit({ id: "gtc", side: Side.BUY, size: 3, price: 105 })
+			.quantityLeft,
+		2,
+	);
+	assert.equal(limit.order("gtc")?.size, 2);
+
+	// Market order fully filled, stop order partially filled
+	const market = bookWithMarketPrice();
+	market.stopMarket({ side: Side.BUY, size: 20, stopPrice: 104 });
+	assert.equal(market.market({ side: Side.BUY, size: 1 }).quantityLeft, 0);
+});
