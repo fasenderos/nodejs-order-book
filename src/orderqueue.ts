@@ -3,8 +3,8 @@ import Denque from "denque";
 import type { LimitOrder } from "./order";
 
 // An empty prototype, so that IDs like `__proto__` are ordinary keys. There is
-// one map per price level, and V8 makes Object.create(null) itself 200 bytes
-// larger, because it always starts as a hash table
+// one map per resting price level, and V8 makes Object.create(null) itself 200
+// bytes larger, because it always starts as a hash table
 const NO_KEYS = Object.create(null);
 
 export class OrderQueue {

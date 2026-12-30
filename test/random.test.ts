@@ -228,6 +228,14 @@ const checkBook = (ob: OrderBook) => {
 			);
 		}
 	}
+	// Also the IDs that must not be in the index: filled, cancelled or pending
+	for (const id of IDS) {
+		assert.equal(
+			ob.order(id) !== undefined,
+			orderById.has(id),
+			`order ${id} in the index does not match the book`,
+		);
+	}
 	for (const { id, isOCO } of stopById.values()) {
 		assert.ok(!isOCO || orderById.has(id), `OCO stop ${id} has no order`);
 	}
@@ -309,6 +317,8 @@ const runSeed = (seed: number) => {
 };
 
 void test("random operations keep the book consistent", (t) => {
+	// Or a mistyped SEEDS would pass with nothing run
+	assert.ok(FIRST_SEED <= LAST_SEED, `no seeds in SEEDS=${process.env.SEEDS}`);
 	for (let seed = FIRST_SEED; seed <= LAST_SEED; seed++) runSeed(seed);
 	if (process.env.SEEDS !== undefined) {
 		t.diagnostic(JSON.stringify(seen));
