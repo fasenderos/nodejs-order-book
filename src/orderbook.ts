@@ -33,6 +33,13 @@ import {
 	TimeInForce,
 } from "./types";
 
+// What differs between the logs of one operation and another
+type LogEntry = JournalLog extends infer L
+	? L extends JournalLog
+		? Pick<L, "op" | "o">
+		: never
+	: never;
+
 const validTimeInForce = Object.values(TimeInForce);
 const validStpModes = Object.values(SelfTradePreventionMode);
 // null and undefined mean "not set"
@@ -144,14 +151,7 @@ export class OrderBook {
 	public market(options: MarketOrderOptions): IProcessOrder {
 		const response = this._market(options);
 		this.settleStops(options.side, response);
-		if (this.enableJournaling && response.err === null) {
-			response.log = {
-				opId: ++this._lastOp,
-				ts: Date.now(),
-				op: "m",
-				o: options,
-			};
-		}
+		this.addLog(response, { op: "m", o: { ...options } });
 		return response;
 	}
 
@@ -166,14 +166,9 @@ export class OrderBook {
 	 */
 	public stopMarket = (options: StopMarketOrderOptions): IProcessOrder => {
 		const response = this._stopMarket(options);
-		if (this.enableJournaling && response.err === null) {
-			response.log = {
-				opId: ++this._lastOp,
-				ts: Date.now(),
-				op: "sm",
-				o: options,
-			};
-		}
+		// The ID may have been generated, and a replayed cancel needs it
+		const id = response.done[0]?.id;
+		this.addLog(response, { op: "sm", o: { ...options, id } });
 		return response;
 	};
 
@@ -192,14 +187,7 @@ export class OrderBook {
 	public limit(options: LimitOrderOptions): IProcessOrder {
 		const response = this._limit(options);
 		this.settleStops(options.side, response);
-		if (this.enableJournaling && response.err === null) {
-			response.log = {
-				opId: ++this._lastOp,
-				ts: Date.now(),
-				op: "l",
-				o: options,
-			};
-		}
+		this.addLog(response, { op: "l", o: { ...options } });
 		return response;
 	}
 
@@ -217,14 +205,7 @@ export class OrderBook {
 	 */
 	public stopLimit = (options: StopLimitOrderOptions): IProcessOrder => {
 		const response = this._stopLimit(options);
-		if (this.enableJournaling && response.err === null) {
-			response.log = {
-				opId: ++this._lastOp,
-				ts: Date.now(),
-				op: "sl",
-				o: options,
-			};
-		}
+		this.addLog(response, { op: "sl", o: { ...options } });
 		return response;
 	};
 
@@ -254,14 +235,7 @@ export class OrderBook {
 	public oco = (options: OCOOrderOptions): IProcessOrder => {
 		const response = this._oco(options);
 		this.settleStops(options.side, response);
-		if (this.enableJournaling && response.err === null) {
-			response.log = {
-				opId: ++this._lastOp,
-				ts: Date.now(),
-				op: "oco",
-				o: options,
-			};
-		}
+		this.addLog(response, { op: "oco", o: { ...options } });
 		return response;
 	};
 
@@ -323,14 +297,10 @@ export class OrderBook {
 					}
 				}
 				this.settleStops(order.side, response);
-				if (this.enableJournaling) {
-					response.log = {
-						opId: ++this._lastOp,
-						ts: Date.now(),
-						op: "u",
-						o: { orderID, orderUpdate },
-					};
-				}
+				this.addLog(response, {
+					op: "u",
+					o: { orderID, orderUpdate: { ...orderUpdate } },
+				});
 				return response;
 			}
 		}
@@ -445,6 +415,23 @@ export class OrderBook {
 			lastOp: this._lastOp,
 			marketPrice: this._marketPrice,
 		};
+	};
+
+	/** Journal the operation, unless it failed without changing the book */
+	private readonly addLog = (
+		response: IProcessOrder,
+		entry: LogEntry,
+	): void => {
+		const changed =
+			response.done.length > 0 ||
+			response.partial !== null ||
+			(response.stpExpired?.length ?? 0) > 0;
+		if (!this.enableJournaling || (response.err !== null && !changed)) return;
+		response.log = {
+			opId: ++this._lastOp,
+			ts: Date.now(),
+			...entry,
+		} as JournalLog;
 	};
 
 	private readonly _market = (
@@ -1059,6 +1046,10 @@ export class OrderBook {
 					break;
 				default:
 					throw CustomError(ERROR.INVALID_JOURNAL_LOG);
+			}
+			// Also when journaling is off, so that a snapshot taken now is up to date
+			if (Number.isFinite(log.opId)) {
+				this._lastOp = log.opId;
 			}
 		}
 	};
