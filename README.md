@@ -508,7 +508,7 @@ Modify an existing order by ID. When an order is modified (price or quantity), i
 
 What `modify` keeps and changes:
 
-- `accountId` is kept, while `stpMode` is reset to `NONE`.
+- `accountId` is kept, while `stpMode` is reset to `NONE`. The stop leg of an OCO keeps its own `stpMode`.
 - A `postOnly` order that would match at the new price is rejected with `LIMIT_ORDER_POST_ONLY` and stays as it was, keeping its place in the queue.
 - An OCO order keeps its stop leg, which takes the new size. If the modified order trades at once, even partially, the stop is canceled.
 - A modified order that trades can trigger [stop orders](#when-stop-orders-run).
@@ -600,7 +600,7 @@ console.log(ob.cancel('stop-1')) // undefined
 - The order you submit finishes first: it is matched, then rested, expired or rejected. Only then are stop orders triggered. A remainder left on the book therefore has priority over the stop orders that its own trades trigger, and those stops may trade against it.
 - Stops are triggered only by trades, and by every price traded, not just the last one: a buy stop when the highest trade price reaches its `stopPrice` (`>=`), a sell stop when the lowest one does (`<=`).
 - This applies to stops of both sides, after `market`, `limit`, `oco` and `modify`, also when Self-Trade Prevention stopped your order after it traded.
-- Triggered stops run one at a time, first in, first out: those on the side of your order first, and within a side the furthest stop price first, then the oldest. Stops triggered by the trades of a stop join the end of the queue.
+- Triggered stops run one at a time, first in, first out: those on the side of your order first. Buy stops run from the highest `stopPrice` down, sell stops from the lowest up, and stops with the same `stopPrice` from the oldest. Stops triggered by the trades of a stop join the end of the queue.
 - When an OCO stop is triggered, its limit leg is canceled at that moment.
 - A stop that fails (for example a `FOK` that can't be filled) does not affect the other stops or the `err` of your order.
 
@@ -963,7 +963,7 @@ ob.createOrder({
 - If no `accountId` is specified on either side, STP is **not** triggered (backward compatible).
 - If no `stpMode` is specified, it defaults to `NONE` (no prevention).
 - Stop market and stop limit orders preserve the `stpMode` and apply it when triggered.
-- Modify operations keep `accountId` and reset `stpMode` to `NONE`.
+- Modify operations keep `accountId` and reset `stpMode` to `NONE` on the limit order. The stop leg of an OCO keeps its own `stpMode`.
 - An unknown `stpMode` is rejected with `INVALID_STP_MODE`.
 - On an [OCO](#oco) order, `accountId` and `stpMode` apply to both legs. If STP expires the limit leg, the stop leg is removed too.
 
@@ -990,7 +990,7 @@ A `snapshot` represents the state of the order book at a specific point in time.
 - `stopBook`: An object with `bids` and `asks` properties related to every `StopOrder` in the order book.
 - `ts`: A Unix timestamp of when the snapshot was taken.
 - `lastOp`: The ID of the last operation included in the snapshot.
-- `marketPrice`: The price of the last trade. Stop and OCO orders are validated and triggered against it. Snapshots taken before v10.2.1 don't include it, so after restoring one of those the market price is `0` until the next trade.
+- `marketPrice`: The price of the last trade. New stop and OCO orders are validated against it, but only trades trigger them, see [When Stop Orders Run](#when-stop-orders-run). Snapshots taken before v10.2.1 don't include it, so after restoring one of those the market price is `0` until the next trade.
 
 Snapshots are crucial for restoring the order book to a previous state. The order book can restore from a snapshot before processing any journal logs, ensuring consistency and accuracy. After taking a snapshot, you can safely remove all logs preceding the `lastOp` id.
 
@@ -1046,10 +1046,11 @@ if (order.log) await saveLog(order.log)
 
 ## Upgrading
 
-Matching rules changed after v10.2.1: stop orders run [after the submitted order](#when-stop-orders-run), and some operations that were accepted are now rejected, for example a stop limit with `postOnly`, an unknown `stpMode`, or a duplicate or missing ID. An old journal can therefore replay to a different book. Do not replay it with the new version:
+Matching rules changed compared with v10.2.2 and earlier: stop orders run [after the submitted order](#when-stop-orders-run), and some operations that were accepted are now rejected, for example a stop limit with `postOnly`, an unknown `stpMode`, or a duplicate or missing ID. An old journal can therefore replay to a different book. Do not replay it with the new version:
 
 1. With the old version, take a [snapshot](#snapshot) with `ob.snapshot()` and save it.
 2. Start the new version from that snapshot, with an empty journal.
+3. Look for leftover OCO stops. Old versions could leave the stop of an OCO pending after its limit order was gone. These stops are restored and can still trigger. In the snapshot's `stopBook`, find the orders with `isOCO: true` that have no limit order with the same ID in `bids` or `asks`, and cancel the ones you don't want with `ob.cancel(id)`.
 
 Other changes that existing code can notice:
 
