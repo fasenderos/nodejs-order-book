@@ -127,16 +127,28 @@ void test("a restored snapshot protects stop IDs", () => {
 	assert.equal(code(stopMarket(restored, "a")), DUPLICATE);
 });
 
-void test("a snapshot with duplicate stop IDs does not hang", () => {
-	const { status, stdout, stderr } = isolated(`const source = bookAt();
-source.stopMarket({ id: "a", side: "buy", size: 1, stopPrice: 110 });
-const snapshot = JSON.parse(JSON.stringify(source.snapshot()));
-const { orders } = snapshot.stopBook.bids[0];
-orders.push({ ...orders[0] });
-const ob = new OrderBook({ snapshot });
-${TRIGGER}`);
-	assert.equal(status, 0, stderr);
-	assert.equal(stdout, "2");
+void test("a snapshot with two stops with the same ID is rejected", () => {
+	const source = bookAt();
+	oco(source, "a");
+	stopMarket(source, "b");
+	source.stopMarket({ id: "c", side: SELL, size: 1, stopPrice: 80 });
+	for (const [from, to] of [
+		["b", "a"], // An OCO stop and an ordinary one
+		["b", "c"],
+	]) {
+		const snapshot = source.snapshot();
+		for (const { orders } of [
+			...snapshot.stopBook.bids,
+			...snapshot.stopBook.asks,
+		]) {
+			for (const order of orders) if (order.id === from) order.id = to;
+		}
+		assert.throws(
+			() => new OrderBook({ snapshot }),
+			CustomError(ERROR.ORDER_ALREDY_EXISTS),
+		);
+	}
+	assert.doesNotThrow(() => new OrderBook({ snapshot: source.snapshot() }));
 });
 
 void test("an ID is free again after a fill, cancel or trigger", () => {
@@ -184,9 +196,13 @@ void test("a snapshot with two resting orders with the same ID is rejected", () 
 	limit(source, "a");
 	source.limit({ id: "b", side: BUY, size: 1, price: 80 });
 	const snapshot = source.snapshot();
-	for (const level of snapshot.bids) level.orders[0].id = "a";
-	assert.throws(
-		() => new OrderBook({ snapshot }),
-		CustomError(ERROR.ORDER_ALREDY_EXISTS),
-	);
+	for (const ids of [["a", "a"], [1, "1"] as unknown as string[]]) {
+		snapshot.bids.forEach((level, i) => {
+			level.orders[0].id = ids[i];
+		});
+		assert.throws(
+			() => new OrderBook({ snapshot }),
+			CustomError(ERROR.ORDER_ALREDY_EXISTS),
+		);
+	}
 });

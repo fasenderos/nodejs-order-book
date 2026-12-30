@@ -325,3 +325,15 @@ void test("restoring works without a stop book", () => {
 	assert.equal(ob.order("o")?.size, 5);
 	assert.equal(ob.order("o")?.ocoStopPrice, undefined);
 });
+
+void test("restoring without a link keeps the newest of two OCO stops", () => {
+	for (const time of [0, 2]) {
+		const snapshot = oldSnapshot();
+		const [level] = snapshot.stopBook.bids;
+		const other = { ...level.orders[0], price: 121, stopPrice: 120, time };
+		snapshot.stopBook.bids.push({ price: 120, orders: [other] });
+		const ob = new OrderBook({ snapshot });
+		assert.equal(ob.order("o")?.ocoStopPrice, time === 2 ? 120 : 110);
+		assert.deepEqual(stopIds(ob), ["o"]);
+	}
+});

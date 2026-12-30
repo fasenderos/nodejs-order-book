@@ -639,7 +639,7 @@ export class OrderBook {
 			throw CustomError(ERROR.INVALID_QUANTITY);
 		}
 
-		const limitById = new Map(limits.map((order) => [order.id, order]));
+		const limitById = new Map(limits.map((order) => [String(order.id), order]));
 		if (limitById.size < limits.length) {
 			throw CustomError(ERROR.ORDER_ALREDY_EXISTS);
 		}
@@ -647,8 +647,12 @@ export class OrderBook {
 		for (const stop of stops) {
 			let { size } = stop;
 			if (isOCOStop(stop)) {
-				if (linkedStops.get(stop.id) !== stop) continue;
-				size = (limitById.get(stop.id) as ILimitOrder).size;
+				if (linkedStops.get(String(stop.id)) !== stop) continue;
+				size = (limitById.get(String(stop.id)) as ILimitOrder).size;
+			}
+			// With two stops, the wrong one could be removed, resized or left pending
+			if (this.stopBook.get(stop.id) !== undefined) {
+				throw CustomError(ERROR.ORDER_ALREDY_EXISTS);
 			}
 			// @ts-expect-error // TODO fix types
 			this.stopBook.add(OrderFactory.createOrder({ ...stop, size }));
@@ -656,7 +660,7 @@ export class OrderBook {
 		for (const limit of limits) {
 			const order = OrderFactory.createOrder({
 				...limit,
-				ocoStopPrice: linkedStops.get(limit.id)?.stopPrice,
+				ocoStopPrice: linkedStops.get(String(limit.id))?.stopPrice,
 			});
 			this.orders[order.id] = order;
 			(order.side === Side.BUY ? this.bids : this.asks).append(order);
@@ -675,11 +679,19 @@ export class OrderBook {
 		const linked = new Map<string, IStopOrder>();
 		for (const stop of stops) {
 			if (!isOCOStop(stop)) continue;
-			const limit = limitById.get(stop.id);
+			const id = String(stop.id);
+			const limit = limitById.get(id);
 			if (limit?.side !== stop.side || limit.size < limit.origSize) continue;
-			// An ID used again can have two stops, and the limit leg tells which is its own
-			if (!linked.has(stop.id) || stop.stopPrice === limit.ocoStopPrice) {
-				linked.set(stop.id, stop);
+			// An ID used again can have two stops: take the one that the limit leg refers
+			// to, or else the newest
+			const other = linked.get(id);
+			const { ocoStopPrice } = limit;
+			if (
+				other === undefined ||
+				stop.stopPrice === ocoStopPrice ||
+				(other.stopPrice !== ocoStopPrice && stop.time > other.time)
+			) {
+				linked.set(id, stop);
 			}
 		}
 		return linked;
