@@ -1,4 +1,5 @@
 /* node:coverage disable */
+import { ErrorCodes } from "./errors";
 import { OrderBook } from "./orderbook";
 import type {
 	CreateOrderOptions,
@@ -14,10 +15,11 @@ import type {
 	StopLimitOrderOptions,
 	StopMarketOrderOptions,
 } from "./types";
-import { OrderType, SelfTradePreventionMode, Side } from "./types";
+import { OrderType, SelfTradePreventionMode, Side, TimeInForce } from "./types";
 
 export {
 	type CreateOrderOptions,
+	ErrorCodes,
 	type ICancelOrder,
 	type IOrder,
 	type IProcessOrder,
@@ -33,5 +35,6 @@ export {
 	Side,
 	type StopLimitOrderOptions,
 	type StopMarketOrderOptions,
+	TimeInForce,
 };
 /* node:coverage enable */

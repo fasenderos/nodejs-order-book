@@ -33,6 +33,10 @@ import {
 } from "./types";
 
 const validTimeInForce = Object.values(TimeInForce);
+const validStpModes = Object.values(SelfTradePreventionMode);
+// null and undefined mean "not set"
+const isUnknownStpMode = (mode?: SelfTradePreventionMode): boolean =>
+	mode != null && !validStpModes.includes(mode);
 // Rejects non-numbers, NaN and ±Infinity along with values <= 0
 const isPositiveFinite = (n: unknown): n is number =>
 	Number.isFinite(n) && (n as number) > 0;
@@ -528,6 +532,10 @@ export class OrderBook {
 	): IProcessOrder => {
 		const response = this.validateLimitOrder(options);
 		if (response.err !== null) return response;
+		if (options.postOnly) {
+			response.err = CustomError(ERROR.INVALID_POST_ONLY);
+			return response;
+		}
 		const stopLimit = OrderFactory.createOrder({
 			...options,
 			type: OrderType.STOP_LIMIT,
@@ -540,7 +548,29 @@ export class OrderBook {
 		const response = this.validateLimitOrder(options);
 		/* node:coverage ignore next - Already validated with limit test */
 		if (response.err !== null) return response;
-		if (this.validateOCOOrder(options)) {
+		const { stopLimitTimeInForce } = options;
+		if (
+			stopLimitTimeInForce != null &&
+			!validTimeInForce.includes(stopLimitTimeInForce)
+		) {
+			response.err = CustomError(ERROR.INVALID_TIF);
+			return response;
+		}
+		// Built up front so both legs are validated before the book is touched
+		const stopLimit = OrderFactory.createOrder({
+			type: OrderType.STOP_LIMIT,
+			id: options.id,
+			side: options.side,
+			size: options.size,
+			price: options.stopLimitPrice,
+			stopPrice: options.stopPrice,
+			timeInForce: stopLimitTimeInForce ?? TimeInForce.GTC,
+			isOCO: true,
+		});
+		if (
+			this.validateOCOOrder(options) &&
+			this.stopBook.validConditionalOrder(this._marketPrice, stopLimit)
+		) {
 			// Both legs share the ID, which validateLimitOrder has checked once
 			this._limit(
 				{
@@ -556,16 +586,6 @@ export class OrderBook {
 			/* node:coverage ignore next - Already validated with limit test */
 			if (response.err !== null) return response;
 
-			const stopLimit = OrderFactory.createOrder({
-				type: OrderType.STOP_LIMIT,
-				id: options.id,
-				side: options.side,
-				size: options.size,
-				price: options.stopLimitPrice,
-				stopPrice: options.stopPrice,
-				timeInForce: options.stopLimitTimeInForce ?? TimeInForce.GTC,
-				isOCO: true,
-			});
 			this.stopBook.add(stopLimit);
 			response.done.push(stopLimit.toObject());
 		} else {
@@ -1225,6 +1245,11 @@ export class OrderBook {
 			response.err = CustomError(ERROR.INSUFFICIENT_QUANTITY);
 			return response;
 		}
+
+		if (isUnknownStpMode(order.stpMode)) {
+			response.err = CustomError(ERROR.INVALID_STP_MODE);
+			return response;
+		}
 		return response;
 	};
 
@@ -1263,6 +1288,11 @@ export class OrderBook {
 			!validTimeInForce.includes(options.timeInForce)
 		) {
 			response.err = CustomError(ERROR.INVALID_TIF);
+			return response;
+		}
+
+		if (isUnknownStpMode(options.stpMode)) {
+			response.err = CustomError(ERROR.INVALID_STP_MODE);
 			return response;
 		}
 		return response;
