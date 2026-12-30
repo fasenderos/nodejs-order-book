@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ERROR, ErrorCodes } from "../src/errors";
+import { CustomError, ERROR, ErrorCodes } from "../src/errors";
 import { OrderBook } from "../src/orderbook";
-import { type IProcessOrder, Side } from "../src/types";
+import { type IProcessOrder, Side, TimeInForce } from "../src/types";
 import { bookAt, isolated, stopIds } from "./helpers";
 
 const { BUY, SELL } = Side;
@@ -152,4 +152,41 @@ void test("an ID is free again after a fill, cancel or trigger", () => {
 	stops.limit({ id: "t", side: SELL, size: 1, price: 110 });
 	assert.equal(stops.market({ side: BUY, size: 1 }).activated.length, 1);
 	assert.equal(limit(stops, "s").err, null);
+});
+
+void test("a restored stop does not run while its ID is in use", () => {
+	for (const timeInForce of Object.values(TimeInForce)) {
+		const source = bookAt();
+		const stop = { id: "a", side: BUY, size: 3, price: 115, stopPrice: 110 };
+		source.stopLimit({ ...stop, timeInForce });
+		source.limit({ id: "b", side: BUY, size: 3, price: 90 });
+		// Versions before 11 accepted a resting order with the ID of a stop
+		const snapshot = source.snapshot();
+		snapshot.bids[0].orders[0].id = "a";
+		const ob = new OrderBook({ snapshot });
+
+		ob.limit({ id: "t", side: SELL, size: 1, price: 110 });
+		const { err, stopResults } = ob.market({ side: BUY, size: 1 });
+		assert.equal(err, null);
+		assert.equal(stopResults?.length, 1);
+		assert.deepEqual(
+			[stopResults?.[0].err, stopResults?.[0].quantityLeft],
+			[CustomError(ERROR.ORDER_ALREDY_EXISTS), 3],
+		);
+		assert.deepEqual(ob.depth(), [[], [[90, 3]]]);
+		assert.equal(ob.market({ side: SELL, size: 1000 }).quantityLeft, 997);
+		assert.deepEqual(ob.depth(), [[], []]);
+	}
+});
+
+void test("a snapshot with two resting orders with the same ID is rejected", () => {
+	const source = bookAt();
+	limit(source, "a");
+	source.limit({ id: "b", side: BUY, size: 1, price: 80 });
+	const snapshot = source.snapshot();
+	for (const level of snapshot.bids) level.orders[0].id = "a";
+	assert.throws(
+		() => new OrderBook({ snapshot }),
+		CustomError(ERROR.ORDER_ALREDY_EXISTS),
+	);
 });

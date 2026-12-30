@@ -15,6 +15,7 @@ import {
 	type ILimitOrder,
 	type IOrder,
 	type IProcessOrder,
+	type IStopOrder,
 	type IStopResult,
 	type JournalLog,
 	type LimitOrderOptions,
@@ -46,6 +47,8 @@ const isUnknownStpMode = (mode?: SelfTradePreventionMode): boolean =>
 // Rejects non-numbers, NaN and ±Infinity along with values <= 0
 const isPositiveFinite = (n: unknown): n is number =>
 	Number.isFinite(n) && (n as number) > 0;
+const isOCOStop = (stop: IStopOrder): boolean =>
+	"isOCO" in stop && stop.isOCO === true;
 
 export class OrderBook {
 	private orders: { [key: string]: LimitOrder } = Object.create(null);
@@ -302,7 +305,7 @@ export class OrderBook {
 				return response;
 			}
 		}
-		// Missing one of price and/or size, or the provided ones are not greater than zero
+		// Missing both price and size, or one of them is not valid
 		return {
 			done: [],
 			activated: [],
@@ -622,60 +625,57 @@ export class OrderBook {
 	private readonly restoreSnapshot = (snapshot: Snapshot): void => {
 		this._lastOp = snapshot.lastOp;
 		this._marketPrice = snapshot.marketPrice ?? 0;
-		// Before the limit orders, which are linked to their stops
-		if (snapshot.stopBook?.bids?.length > 0) {
-			for (const level of snapshot.stopBook.bids) {
-				for (const order of level.orders) {
-					// @ts-expect-error // TODO fix types
-					const newOrder = OrderFactory.createOrder(order);
-					// @ts-expect-error // TODO fix types
-					this.stopBook.add(newOrder);
-				}
-			}
+		const limits = [...snapshot.bids, ...snapshot.asks].flatMap(
+			(level) => level.orders,
+		);
+		const stops = [
+			...(snapshot.stopBook?.bids ?? []),
+			...(snapshot.stopBook?.asks ?? []),
+		].flatMap((level) => level.orders);
+		const limitById = new Map(limits.map((order) => [order.id, order]));
+		if (limitById.size < limits.length) {
+			throw CustomError(ERROR.ORDER_ALREDY_EXISTS);
 		}
-
-		if (snapshot.stopBook?.asks?.length > 0) {
-			for (const level of snapshot.stopBook.asks) {
-				for (const order of level.orders) {
-					// @ts-expect-error // TODO fix types
-					const newOrder = OrderFactory.createOrder(order);
-					// @ts-expect-error // TODO fix types
-					this.stopBook.add(newOrder);
-				}
+		const linkedStops = this.findLinkedStops(limitById, stops);
+		for (const stop of stops) {
+			let { size } = stop;
+			if (isOCOStop(stop)) {
+				if (linkedStops.get(stop.id) !== stop) continue;
+				size = (limitById.get(stop.id) as ILimitOrder).size;
 			}
+			// @ts-expect-error // TODO fix types
+			this.stopBook.add(OrderFactory.createOrder({ ...stop, size }));
 		}
-
-		for (const level of snapshot.bids) {
-			for (const order of level.orders) {
-				const newOrder = this.restoreLimitOrder(order);
-				this.orders[newOrder.id] = newOrder;
-				this.bids.append(newOrder);
-			}
-		}
-
-		for (const level of snapshot.asks) {
-			for (const order of level.orders) {
-				const newOrder = this.restoreLimitOrder(order);
-				this.orders[newOrder.id] = newOrder;
-				this.asks.append(newOrder);
-			}
+		for (const limit of limits) {
+			const order = OrderFactory.createOrder({
+				...limit,
+				ocoStopPrice: linkedStops.get(limit.id)?.stopPrice,
+			});
+			this.orders[order.id] = order;
+			(order.side === Side.BUY ? this.bids : this.asks).append(order);
 		}
 	};
 
 	/**
-	 * Old versions could save an OCO limit order without `ocoStopPrice`, or with one
-	 * that matches no stop, so it's always taken from the stop book.
+	 * The stop leg of each OCO in a snapshot, by ID. Versions before 11 could save a
+	 * limit leg without `ocoStopPrice` or with a wrong one, and could leave the stop
+	 * pending when its limit leg had traded or was gone: such a stop is not returned.
 	 */
-	private readonly restoreLimitOrder = (order: ILimitOrder): LimitOrder => {
-		const stop = this.stopBook.get(order.id);
-		const isLinked =
-			stop?.type === OrderType.STOP_LIMIT &&
-			stop.isOCO &&
-			stop.side === order.side;
-		return OrderFactory.createOrder({
-			...order,
-			ocoStopPrice: isLinked ? stop.stopPrice : undefined,
-		});
+	private readonly findLinkedStops = (
+		limitById: Map<string, ILimitOrder>,
+		stops: IStopOrder[],
+	): Map<string, IStopOrder> => {
+		const linked = new Map<string, IStopOrder>();
+		for (const stop of stops) {
+			if (!isOCOStop(stop)) continue;
+			const limit = limitById.get(stop.id);
+			if (limit?.side !== stop.side || limit.size < limit.origSize) continue;
+			// An ID used again can have two stops, and the limit leg tells which is its own
+			if (!linked.has(stop.id) || stop.stopPrice === limit.ocoStopPrice) {
+				linked.set(stop.id, stop);
+			}
+		}
+		return linked;
 	};
 
 	/**
@@ -925,6 +925,11 @@ export class OrderBook {
 	private readonly executeStop = (stopOrder: StopOrder): IProcessOrder => {
 		const { id, side, size, accountId, stpMode } = stopOrder;
 		const response = this.getProcessOrderResponse(size);
+		// Only in a snapshot of a version before 11, which did not check these IDs
+		if (this.orders[id] !== undefined) {
+			response.err = CustomError(ERROR.ORDER_ALREDY_EXISTS);
+			return response;
+		}
 		if (stopOrder.type === OrderType.STOP_MARKET) {
 			return this._market({ id, side, size, accountId, stpMode }, response);
 		}

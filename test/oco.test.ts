@@ -261,16 +261,67 @@ for (const [name, ocoStopPrice, withStop] of [
 	});
 }
 
-void test("restoring links a limit only to its own OCO stop", () => {
-	for (const change of [{ isOCO: false }, { side: SELL }, { id: "other" }]) {
+void test("restoring drops an OCO stop without its limit order", () => {
+	for (const change of [{ side: SELL }, { id: "other" }]) {
 		const snapshot = oldSnapshot(110);
 		const { bids, asks } = snapshot.stopBook;
 		Object.assign(bids[0].orders[0], change);
 		if (change.side === SELL) asks.push(...bids.splice(0));
 		const ob = new OrderBook({ snapshot });
-		const canceled = ob.cancel("o");
-		assert.equal(canceled?.order?.id, "o");
-		assert.equal(canceled?.stopOrder, undefined);
-		assert.deepEqual(stopIds(ob), [change.id ?? "o"]);
+		assert.deepEqual(stopIds(ob), []);
+		assert.equal(ob.order("o")?.ocoStopPrice, undefined);
+		assert.equal(ob.cancel("o")?.stopOrder, undefined);
 	}
+});
+
+void test("restoring drops an OCO stop whose limit order has traded", () => {
+	const snapshot = oldSnapshot(110);
+	snapshot.bids[0].orders[0].origSize = 8;
+	const ob = new OrderBook({ snapshot });
+	assert.deepEqual(stopIds(ob), []);
+	assert.equal(ob.order("o")?.size, 5);
+	assert.equal(ob.order("o")?.ocoStopPrice, undefined);
+});
+
+void test("restoring gives an OCO stop the size of its limit order", () => {
+	const snapshot = oldSnapshot(110);
+	Object.assign(snapshot.bids[0].orders[0], { size: 2, origSize: 2 });
+	const ob = new OrderBook({ snapshot });
+	assert.equal(ob.snapshot().stopBook.bids[0].orders[0].size, 2);
+	assert.equal(snapshot.stopBook.bids[0].orders[0].size, 5);
+});
+
+void test("restoring keeps one of two OCO stops with the same ID", () => {
+	for (const [link, expected] of [
+		[110, 110],
+		[120, 120],
+	]) {
+		const snapshot = oldSnapshot(link);
+		const [level] = snapshot.stopBook.bids;
+		const other = { ...level.orders[0], price: 121, stopPrice: 120 };
+		snapshot.stopBook.bids.push({ price: 120, orders: [other] });
+		const ob = new OrderBook({ snapshot });
+		assert.deepEqual(
+			ob.snapshot().stopBook.bids.map((l) => l.price),
+			[expected],
+		);
+		assert.equal(ob.order("o")?.ocoStopPrice, expected);
+	}
+});
+
+void test("restoring leaves an ordinary stop with the same ID unlinked", () => {
+	const snapshot = oldSnapshot(110);
+	Object.assign(snapshot.stopBook.bids[0].orders[0], { isOCO: false });
+	const ob = new OrderBook({ snapshot });
+	const canceled = ob.cancel("o");
+	assert.equal(canceled?.order?.id, "o");
+	assert.equal(canceled?.stopOrder, undefined);
+	assert.deepEqual(stopIds(ob), ["o"]);
+});
+
+void test("restoring works without a stop book", () => {
+	const { stopBook: _, ...snapshot } = oldSnapshot(110);
+	const ob = new OrderBook({ snapshot: snapshot as Snapshot });
+	assert.equal(ob.order("o")?.size, 5);
+	assert.equal(ob.order("o")?.ocoStopPrice, undefined);
 });
