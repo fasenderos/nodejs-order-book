@@ -149,7 +149,7 @@ export class OrderBook {
 	public market(options: MarketOrderOptions): IProcessOrder {
 		const response = this._market(options);
 		this.settleStops(options.side, response);
-		this.addLog(response, { op: "m", o: { ...options } });
+		this.addLog(response, { op: "m", o: options });
 		return response;
 	}
 
@@ -185,7 +185,7 @@ export class OrderBook {
 	public limit(options: LimitOrderOptions): IProcessOrder {
 		const response = this._limit(options);
 		this.settleStops(options.side, response);
-		this.addLog(response, { op: "l", o: { ...options } });
+		this.addLog(response, { op: "l", o: options });
 		return response;
 	}
 
@@ -203,7 +203,7 @@ export class OrderBook {
 	 */
 	public stopLimit = (options: StopLimitOrderOptions): IProcessOrder => {
 		const response = this._stopLimit(options);
-		this.addLog(response, { op: "sl", o: { ...options } });
+		this.addLog(response, { op: "sl", o: options });
 		return response;
 	};
 
@@ -233,7 +233,7 @@ export class OrderBook {
 	public oco = (options: OCOOrderOptions): IProcessOrder => {
 		const response = this._oco(options);
 		this.settleStops(options.side, response);
-		this.addLog(response, { op: "oco", o: { ...options } });
+		this.addLog(response, { op: "oco", o: options });
 		return response;
 	};
 
@@ -428,7 +428,9 @@ export class OrderBook {
 		response.log = {
 			opId: ++this._lastOp,
 			ts: Date.now(),
-			...entry,
+			op: entry.op,
+			// Copied here and not by the caller: most books do not journal
+			o: { ...entry.o },
 		} as JournalLog;
 	};
 
@@ -886,6 +888,7 @@ export class OrderBook {
 		const { lowestTrade, highestTrade } = this;
 		if (lowestTrade > highestTrade) return; // No trades
 		this.resetTradeRange();
+		if (this.stopBook.isEmpty()) return;
 		const otherSide = side === Side.BUY ? Side.SELL : Side.BUY;
 		for (const stopSide of [side, otherSide]) {
 			for (const stopOrder of this.stopBook.takeTriggered(

@@ -20,6 +20,12 @@ export class StopBook {
 		this.orders[order.id] = order;
 	};
 
+	isEmpty = (): boolean => {
+		return (
+			this.bids.priceTree().length === 0 && this.asks.priceTree().length === 0
+		);
+	};
+
 	get = (id: string): StopOrder | undefined => {
 		return this.orders[id];
 	};
