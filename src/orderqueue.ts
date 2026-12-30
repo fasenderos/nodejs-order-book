@@ -7,7 +7,8 @@ export class OrderQueue {
 	private _volume: number;
 	// { orderID: index } index in denque
 	private readonly _orders: Denque<LimitOrder>;
-	private _ordersMap: { [key: string]: number } = {};
+	// No prototype, so that IDs like `__proto__` are ordinary keys
+	private _ordersMap: { [key: string]: number } = Object.create(null);
 
 	constructor(price: number) {
 		this._price = price;

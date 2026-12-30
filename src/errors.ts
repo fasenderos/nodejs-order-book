@@ -6,6 +6,7 @@ export enum ERROR {
 	INSUFFICIENT_QUANTITY = "INSUFFICIENT_QUANTITY",
 	INVALID_CONDITIONAL_ORDER = "INVALID_CONDITIONAL_ORDER",
 	INVALID_JOURNAL_LOG = "INVALID_JOURNAL_LOG",
+	INVALID_ORDER_ID = "INVALID_ORDER_ID",
 	INVALID_ORDER_TYPE = "INVALID_ORDER_TYPE",
 	INVALID_PRICE = "INVALID_PRICE",
 	INVALID_PRICE_LEVEL = "INVALID_PRICE_LEVEL",
@@ -36,6 +37,7 @@ export const ErrorCodes: Record<ERROR, number> = {
 	[ERROR.INVALID_CONDITIONAL_ORDER]: 1108,
 	[ERROR.ORDER_ALREDY_EXISTS]: 1109,
 	[ERROR.ORDER_NOT_FOUND]: 1110,
+	[ERROR.INVALID_ORDER_ID]: 1111,
 
 	// 12xx Internal error
 	[ERROR.INSUFFICIENT_QUANTITY]: 1200,
@@ -50,6 +52,7 @@ export const ErrorMessages: Record<ERROR, string> = {
 	[ERROR.INVALID_CONDITIONAL_ORDER]:
 		"Stop-Limit Order (BUY: marketPrice < stopPrice <= price, SELL: marketPrice > stopPrice >= price). Stop-Market Order (BUY: marketPrice < stopPrice, SELL: marketPrice > stopPrice). OCO order (BUY: price < marketPrice < stopPrice, SELL: price > marketPrice > stopPrice)",
 	[ERROR.INVALID_ORDER_TYPE]: "Supported order type are 'limit' and 'market'",
+	[ERROR.INVALID_ORDER_ID]: "Invalid order ID: must be provided",
 	[ERROR.INVALID_PRICE]: "Invalid order price",
 	[ERROR.INVALID_PRICE_LEVEL]: "Invalid order price level",
 	[ERROR.INVALID_PRICE_OR_QUANTITY]: "Invalid order price or quantity",

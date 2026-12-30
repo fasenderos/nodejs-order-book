@@ -5,7 +5,8 @@ import type { StopOrder } from "./types";
 export class StopQueue {
 	private readonly _price: number;
 	private readonly _orders: Denque<StopOrder>;
-	private _ordersMap: { [key: string]: number } = {};
+	// No prototype, so that IDs like `__proto__` are ordinary keys
+	private _ordersMap: { [key: string]: number } = Object.create(null);
 
 	constructor(price: number) {
 		this._price = price;
@@ -23,11 +24,15 @@ export class StopQueue {
 
 	// remove order from head of queue
 	removeFromHead = (): StopOrder | undefined => {
-		// We can't use the shift method here because we need
-		// to update index in the map, so we use the remove(id) function
-		const order = this._orders.peekFront();
+		// Not remove(id): the queue must shrink even if the map points elsewhere,
+		// as it does when an old snapshot holds duplicate IDs
+		const order = this._orders.shift();
 		if (order === undefined) return;
-		return this.remove(order.id);
+		delete this._ordersMap[order.id];
+		for (const orderId in this._ordersMap) {
+			this._ordersMap[orderId] -= 1;
+		}
+		return order;
 	};
 
 	// adds order to tail of the queue

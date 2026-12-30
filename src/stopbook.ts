@@ -6,6 +6,8 @@ import { type IStopOrder, OrderType, Side, type StopOrder } from "./types";
 export class StopBook {
 	private readonly bids: StopSide;
 	private readonly asks: StopSide;
+	// Pending stop orders by ID
+	private orders: { [key: string]: StopOrder } = Object.create(null);
 
 	constructor() {
 		this.bids = new StopSide(Side.BUY);
@@ -15,6 +17,16 @@ export class StopBook {
 	add = (order: StopOrder): void => {
 		const stopSide = order.side === Side.BUY ? this.bids : this.asks;
 		stopSide.append(order);
+		this.orders[order.id] = order;
+	};
+
+	get = (id: string): StopOrder | undefined => {
+		return this.orders[id];
+	};
+
+	// For orders already taken off their queue
+	forget = (id: string): void => {
+		delete this.orders[id];
 	};
 
 	remove = (
@@ -23,7 +35,9 @@ export class StopBook {
 		stopPrice: number,
 	): StopOrder | undefined => {
 		const stopSide = side === Side.BUY ? this.bids : this.asks;
-		return stopSide.remove(id, stopPrice);
+		const order = stopSide.remove(id, stopPrice);
+		if (order !== undefined) this.forget(id);
+		return order;
 	};
 
 	removePriceLevel = (side: Side, priceLevel: number): void => {

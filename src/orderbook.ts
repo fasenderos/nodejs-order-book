@@ -38,7 +38,7 @@ const isPositiveFinite = (n: unknown): n is number =>
 	Number.isFinite(n) && (n as number) > 0;
 
 export class OrderBook {
-	private orders: { [key: string]: LimitOrder } = {};
+	private orders: { [key: string]: LimitOrder } = Object.create(null);
 	private _lastOp = 0;
 	private _marketPrice = 0;
 	private readonly bids: OrderSide;
@@ -512,6 +512,10 @@ export class OrderBook {
 	): IProcessOrder => {
 		const response = this.validateMarketOrder(options);
 		if (response.err !== null) return response;
+		if (options.id != null && this.isDuplicateId(options.id)) {
+			response.err = CustomError(ERROR.ORDER_ALREDY_EXISTS);
+			return response;
+		}
 		const stopMarket = OrderFactory.createOrder({
 			...options,
 			type: OrderType.STOP_MARKET,
@@ -537,8 +541,7 @@ export class OrderBook {
 		/* node:coverage ignore next - Already validated with limit test */
 		if (response.err !== null) return response;
 		if (this.validateOCOOrder(options)) {
-			// We use the same ID for Stop Limit and Limit Order, since
-			// we check only on limit order for duplicated ids
+			// Both legs share the ID, which validateLimitOrder has checked once
 			this._limit(
 				{
 					id: options.id,
@@ -851,7 +854,10 @@ export class OrderBook {
 			pendingOrders.forEach((queue) => {
 				while (queue.len() > 0) {
 					const headOrder = queue.removeFromHead();
-					if (headOrder !== undefined) toBeExecuted.push(headOrder);
+					if (headOrder !== undefined) {
+						this.stopBook.forget(headOrder.id);
+						toBeExecuted.push(headOrder);
+					}
 				}
 				// Queue is empty now so remove the priceLevel
 				this.stopBook.removePriceLevel(side, queue.price);
@@ -1200,6 +1206,11 @@ export class OrderBook {
 		return false;
 	};
 
+	// IDs are unique across resting and pending stop orders
+	private readonly isDuplicateId = (id: string): boolean => {
+		return this.orders[id] !== undefined || this.stopBook.get(id) !== undefined;
+	};
+
 	private readonly validateMarketOrder = (
 		order: MarketOrderOptions | StopMarketOrderOptions,
 	): IProcessOrder => {
@@ -1227,7 +1238,12 @@ export class OrderBook {
 			return response;
 		}
 
-		if (this.orders[options.id] !== undefined) {
+		if (options.id == null) {
+			response.err = CustomError(ERROR.INVALID_ORDER_ID);
+			return response;
+		}
+
+		if (this.isDuplicateId(options.id)) {
 			response.err = CustomError(ERROR.ORDER_ALREDY_EXISTS);
 			return response;
 		}
