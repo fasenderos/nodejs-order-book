@@ -569,6 +569,8 @@ export class OrderBook {
 			stopPrice: options.stopPrice,
 			timeInForce: stopLimitTimeInForce ?? TimeInForce.GTC,
 			isOCO: true,
+			accountId: options.accountId,
+			stpMode: options.stpMode,
 		});
 		if (
 			this.validateOCOOrder(options) &&
@@ -582,6 +584,9 @@ export class OrderBook {
 					size: options.size,
 					price: options.price,
 					timeInForce: options.timeInForce,
+					postOnly: options.postOnly,
+					accountId: options.accountId,
+					stpMode: options.stpMode,
 				},
 				response,
 				options.stopPrice,
@@ -589,8 +594,11 @@ export class OrderBook {
 			/* node:coverage ignore next - Already validated with limit test */
 			if (response.err !== null) return response;
 
-			this.stopBook.add(stopLimit);
-			response.done.push(stopLimit.toObject());
+			// The stop exists only if the limit leg rests without having traded
+			if (this.orders[options.id]?.ocoStopPrice !== undefined) {
+				this.stopBook.add(stopLimit);
+				response.done.push(stopLimit.toObject());
+			}
 		} else {
 			response.err = CustomError(ERROR.INVALID_CONDITIONAL_ORDER);
 		}
@@ -808,7 +816,10 @@ export class OrderBook {
 				makerQty,
 				accountId: takerAccountId,
 				stpMode: stpMode,
-				...(ocoStopPrice !== undefined ? { ocoStopPrice } : {}),
+				// An OCO limit leg that traded on entry has no stop to refer to
+				...(ocoStopPrice !== undefined && takerQty === 0
+					? { ocoStopPrice }
+					: {}),
 			});
 			if (response.done.length > 0) {
 				response.partialQuantityProcessed = size - quantityToTrade;
@@ -1104,6 +1115,7 @@ export class OrderBook {
 									}
 									response.stpExpired.push(removedOrder.order);
 								}
+								this.removeLinkedStop(headOrder);
 								continue;
 							}
 							case SelfTradePreventionMode.EXPIRE_TAKER: {
@@ -1126,6 +1138,7 @@ export class OrderBook {
 									}
 									response.stpExpired.push(removedOrder.order);
 								}
+								this.removeLinkedStop(headOrder);
 								response.err = CustomError(ERROR.STP_TRIGGERED);
 								return response;
 							}
@@ -1152,14 +1165,7 @@ export class OrderBook {
 							response.done.push(canceledOrder.order);
 						}
 					}
-					// Remove linked OCO Stop Order if any
-					if (headOrder.ocoStopPrice !== undefined) {
-						this.stopBook.remove(
-							headOrder.side,
-							headOrder.id,
-							headOrder.ocoStopPrice,
-						);
-					}
+					this.removeLinkedStop(headOrder);
 					this._marketPrice = headOrder.price;
 					this.lowestTrade = Math.min(this.lowestTrade, headOrder.price);
 					this.highestTrade = Math.max(this.highestTrade, headOrder.price);
@@ -1167,6 +1173,13 @@ export class OrderBook {
 			}
 		}
 		return response;
+	};
+
+	/** Remove the pending stop leg of an OCO limit order, if it has one */
+	private readonly removeLinkedStop = (order: LimitOrder): void => {
+		if (order.ocoStopPrice !== undefined) {
+			this.stopBook.remove(order.side, order.id, order.ocoStopPrice);
+		}
 	};
 
 	/**
