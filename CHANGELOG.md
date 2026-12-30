@@ -1,5 +1,23 @@
 # Changelog
 
+## [10.2.3](https://github.com/fasenderos/nodejs-order-book/compare/v10.2.2...v10.2.3) (2026-12-30)
+
+### Chore
+
+* drop the engines field until v11 ([456db4b](https://github.com/fasenderos/nodejs-order-book/commit/456db4b37be874514751422f9d5e8a0e81386bab))
+* remove the unused eslint tsconfig and state the Node.js versions for development ([ac05a78](https://github.com/fasenderos/nodejs-order-book/commit/ac05a7845a51c01514a32d93e1733731459368a6))
+* update dev dependencies and Node.js versions ([f97fe85](https://github.com/fasenderos/nodejs-order-book/commit/f97fe851d7395ae64aebb69c6edf3a3c34439f37))
+
+## [10.2.2](https://github.com/fasenderos/nodejs-order-book/compare/v10.2.1...v10.2.2) (2026-12-30)
+
+### Bug Fixes
+
+* cancel IOC remainder when its trade triggers a stop order ([1774d5a](https://github.com/fasenderos/nodejs-order-book/commit/1774d5a77ea889ad58d35419eab1b1ad69384a82)), closes [#607](https://github.com/fasenderos/nodejs-order-book/issues/607)
+
+### Documentation
+
+* credit reporter of the non-finite validation fix ([4783cca](https://github.com/fasenderos/nodejs-order-book/commit/4783cca916b2f734ed3ca532bfd0bce1e3ed00e4))
+
 ## [10.2.1](https://github.com/fasenderos/nodejs-order-book/compare/v10.1.1...v10.2.1) (2026-11-03)
 
 ### Security

@@ -19,7 +19,7 @@ jobs:
   build:
     working_directory: ~/nodejs-order-book
     docker:
-      - image: cimg/node:22.5
+      - image: cimg/node:26.15
     steps:
       - checkout
       - *restore-cache
@@ -33,7 +33,7 @@ jobs:
   test:
     working_directory: ~/nodejs-order-book
     docker:
-      - image: cimg/node:22.5
+      - image: cimg/node:26.15
     steps:
       - checkout
       - *restore-cache

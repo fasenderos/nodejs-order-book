@@ -190,9 +190,7 @@ export type OrderOptions =
 	| InternalStopMarketOrderOptions;
 
 export type StopOrderOptions =
-	| StopMarketOrderOptions
-	| StopLimitOrderOptions
-	| OCOOrderOptions;
+	StopMarketOrderOptions | StopLimitOrderOptions | OCOOrderOptions;
 
 export type IStopOrder = IStopLimitOrder | IStopMarketOrder;
 export type IOrder = ILimitOrder | IStopOrder;
