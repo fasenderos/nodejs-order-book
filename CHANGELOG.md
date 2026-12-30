@@ -1,5 +1,15 @@
 # Changelog
 
+## [10.2.2](https://github.com/fasenderos/nodejs-order-book/compare/v10.2.1...v10.2.2) (2026-12-30)
+
+### Bug Fixes
+
+* cancel IOC remainder when its trade triggers a stop order ([1774d5a](https://github.com/fasenderos/nodejs-order-book/commit/1774d5a77ea889ad58d35419eab1b1ad69384a82)), closes [#607](https://github.com/fasenderos/nodejs-order-book/issues/607)
+
+### Documentation
+
+* credit reporter of the non-finite validation fix ([4783cca](https://github.com/fasenderos/nodejs-order-book/commit/4783cca916b2f734ed3ca532bfd0bce1e3ed00e4))
+
 ## [10.2.1](https://github.com/fasenderos/nodejs-order-book/compare/v10.1.1...v10.2.1) (2026-11-03)
 
 ### Security
