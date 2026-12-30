@@ -7,7 +7,7 @@
   "homepage": "https://github.com/fasenderos/nodejs-order-book",
   "repository": {
     "type": "git",
-    "url": "git@github.com:fasenderos/nodejs-order-book.git"
+    "url": "git+https://github.com/fasenderos/nodejs-order-book.git"
   },
   "bugs": {
     "url": "https://github.com/fasenderos/nodejs-order-book/issues"
