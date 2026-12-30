@@ -9,7 +9,7 @@ import {
 	Side,
 	TimeInForce,
 } from "../src/types";
-import { stopIds } from "./helpers";
+import { state, stopIds } from "./helpers";
 
 const { BUY, SELL } = Side;
 const { EXPIRE_BOTH, EXPIRE_TAKER } = SelfTradePreventionMode;
@@ -25,16 +25,6 @@ const journaled = () => {
 	const ask = (id: string, size: number, price: number, accountId?: string) =>
 		log(ob.limit({ id, side: SELL, size, price, accountId }));
 	return { ob, journal, log, ask };
-};
-
-/** The book without timestamps */
-const state = (ob: OrderBook) => {
-	const { bids, asks, stopBook, marketPrice } = ob.snapshot();
-	return JSON.parse(
-		JSON.stringify({ bids, asks, stopBook, marketPrice }, (key, value) =>
-			key === "time" ? undefined : value,
-		),
-	);
 };
 
 const assertReplays = (ob: OrderBook, journal: JournalLog[]) =>

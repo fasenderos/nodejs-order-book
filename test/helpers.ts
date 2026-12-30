@@ -17,6 +17,16 @@ export const stopIds = (ob: OrderBook): string[] => {
 	return [...bids, ...asks].flatMap((level) => level.orders.map((o) => o.id));
 };
 
+/** The book without timestamps */
+export const state = (ob: OrderBook) => {
+	const { bids, asks, stopBook, marketPrice } = ob.snapshot();
+	return JSON.parse(
+		JSON.stringify({ bids, asks, stopBook, marketPrice }, (key, value) =>
+			key === "time" ? undefined : value,
+		),
+	);
+};
+
 /**
  * Runs `body` in a child process, so that an infinite loop fails the test
  * instead of hanging it. `status` is `null` on a hang.
