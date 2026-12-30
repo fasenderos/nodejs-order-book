@@ -59,6 +59,9 @@
     "tsx": "^4.23.18",
     "typescript": "^7.1.2"
   },
+  "engines": {
+    "node": ">=20"
+  },
   "publishConfig": {
     "access": "public"
   },

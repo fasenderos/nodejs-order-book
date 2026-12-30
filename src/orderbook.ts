@@ -15,6 +15,8 @@ import {
 	type ILimitOrder,
 	type IOrder,
 	type IProcessOrder,
+	type IStopOrder,
+	type IStopResult,
 	type JournalLog,
 	type LimitOrderOptions,
 	type MarketOrderOptions,
@@ -32,15 +34,32 @@ import {
 	TimeInForce,
 } from "./types";
 
+// What differs between the logs of one operation and another
+type LogEntry<L = JournalLog> = L extends JournalLog
+	? Pick<L, "op" | "o">
+	: never;
+
 const validTimeInForce = Object.values(TimeInForce);
+const validStpModes = Object.values(SelfTradePreventionMode);
+// null and undefined mean "not set"
+const isUnknownStpMode = (mode?: SelfTradePreventionMode): boolean =>
+	mode != null && !validStpModes.includes(mode);
 // Rejects non-numbers, NaN and ±Infinity along with values <= 0
 const isPositiveFinite = (n: unknown): n is number =>
 	Number.isFinite(n) && (n as number) > 0;
+// Sizes are integers, so that adding and subtracting them is always exact
+const isValidSize = (n: unknown): n is number =>
+	Number.isSafeInteger(n) && (n as number) > 0;
+const isOCOStop = (stop: IStopOrder): boolean =>
+	"isOCO" in stop && stop.isOCO === true;
 
 export class OrderBook {
-	private orders: { [key: string]: LimitOrder } = {};
+	private orders: { [key: string]: LimitOrder } = Object.create(null);
 	private _lastOp = 0;
 	private _marketPrice = 0;
+	// Lowest and highest price traded since stop orders were last checked
+	private lowestTrade = Number.POSITIVE_INFINITY;
+	private highestTrade = Number.NEGATIVE_INFINITY;
 	private readonly bids: OrderSide;
 	private readonly asks: OrderSide;
 	private readonly enableJournaling: boolean;
@@ -135,14 +154,8 @@ export class OrderBook {
 	 */
 	public market(options: MarketOrderOptions): IProcessOrder {
 		const response = this._market(options);
-		if (this.enableJournaling && response.err === null) {
-			response.log = {
-				opId: ++this._lastOp,
-				ts: Date.now(),
-				op: "m",
-				o: options,
-			};
-		}
+		this.settleStops(options.side, response);
+		this.addLog(response, { op: "m", o: options });
 		return response;
 	}
 
@@ -157,14 +170,9 @@ export class OrderBook {
 	 */
 	public stopMarket = (options: StopMarketOrderOptions): IProcessOrder => {
 		const response = this._stopMarket(options);
-		if (this.enableJournaling && response.err === null) {
-			response.log = {
-				opId: ++this._lastOp,
-				ts: Date.now(),
-				op: "sm",
-				o: options,
-			};
-		}
+		// The ID may have been generated, and a replayed cancel needs it
+		const id = response.done[0]?.id;
+		this.addLog(response, { op: "sm", o: { ...options, id } });
 		return response;
 	};
 
@@ -182,14 +190,8 @@ export class OrderBook {
 	 */
 	public limit(options: LimitOrderOptions): IProcessOrder {
 		const response = this._limit(options);
-		if (this.enableJournaling && response.err === null) {
-			response.log = {
-				opId: ++this._lastOp,
-				ts: Date.now(),
-				op: "l",
-				o: options,
-			};
-		}
+		this.settleStops(options.side, response);
+		this.addLog(response, { op: "l", o: options });
 		return response;
 	}
 
@@ -207,14 +209,7 @@ export class OrderBook {
 	 */
 	public stopLimit = (options: StopLimitOrderOptions): IProcessOrder => {
 		const response = this._stopLimit(options);
-		if (this.enableJournaling && response.err === null) {
-			response.log = {
-				opId: ++this._lastOp,
-				ts: Date.now(),
-				op: "sl",
-				o: options,
-			};
-		}
+		this.addLog(response, { op: "sl", o: options });
 		return response;
 	};
 
@@ -243,14 +238,8 @@ export class OrderBook {
 	 */
 	public oco = (options: OCOOrderOptions): IProcessOrder => {
 		const response = this._oco(options);
-		if (this.enableJournaling && response.err === null) {
-			response.log = {
-				opId: ++this._lastOp,
-				ts: Date.now(),
-				op: "oco",
-				o: options,
-			};
-		}
+		this.settleStops(options.side, response);
+		this.addLog(response, { op: "oco", o: options });
 		return response;
 	};
 
@@ -282,8 +271,13 @@ export class OrderBook {
 		if (orderUpdate?.price !== undefined || orderUpdate?.size !== undefined) {
 			const newPrice = orderUpdate.price ?? order.price;
 			const newSize = orderUpdate.size ?? order.size;
-			if (isPositiveFinite(newPrice) && isPositiveFinite(newSize)) {
+			if (isPositiveFinite(newPrice) && isValidSize(newSize)) {
 				const response = this.getProcessOrderResponse(newSize);
+				// The only way to be rejected here, so check before removing the order
+				if (order.postOnly && this.crosses(order.side, newPrice)) {
+					response.err = CustomError(ERROR.LIMIT_ORDER_POST_ONLY);
+					return response;
+				}
 				this._cancelOrder(order.id, true);
 				this.createLimitOrder(
 					response,
@@ -293,22 +287,28 @@ export class OrderBook {
 					newPrice,
 					order.postOnly,
 					TimeInForce.GTC,
-					undefined,
-					"",
+					order.ocoStopPrice,
+					order.accountId,
 					SelfTradePreventionMode.NONE,
 				);
-				if (this.enableJournaling) {
-					response.log = {
-						opId: ++this._lastOp,
-						ts: Date.now(),
-						op: "u",
-						o: { orderID, orderUpdate },
-					};
+				// The stop leg must be up to date before stops are triggered
+				const stop = this.stopBook.get(order.id);
+				if (order.ocoStopPrice !== undefined && stop !== undefined) {
+					if (this.orders[order.id]?.ocoStopPrice !== undefined) {
+						stop.size = newSize;
+					} else {
+						this.removeLinkedStop(order);
+					}
 				}
+				this.settleStops(order.side, response);
+				this.addLog(response, {
+					op: "u",
+					o: { orderID, orderUpdate: { ...orderUpdate } },
+				});
 				return response;
 			}
 		}
-		// Missing one of price and/or size, or the provided ones are not greater than zero
+		// Missing both price and size, or one of them is not valid
 		return {
 			done: [],
 			activated: [],
@@ -323,7 +323,8 @@ export class OrderBook {
 	 * Remove an existing order with given ID from the order book
 	 *
 	 * @param orderID - The ID of the order to be removed
-	 * @returns The removed order if exists or `undefined`
+	 * @returns The removed order if exists or `undefined`. A pending stop order is
+	 * returned in `stopOrder`, with no `order`
 	 */
 	public cancel = (orderID: string): ICancelOrder | undefined => {
 		return this._cancelOrder(orderID);
@@ -420,6 +421,25 @@ export class OrderBook {
 		};
 	};
 
+	/** Journal the operation, unless it failed without changing the book */
+	private readonly addLog = (
+		response: IProcessOrder,
+		entry: LogEntry,
+	): void => {
+		const changed =
+			response.done.length > 0 ||
+			response.partial !== null ||
+			(response.stpExpired?.length ?? 0) > 0;
+		if (!this.enableJournaling || (response.err !== null && !changed)) return;
+		response.log = {
+			opId: ++this._lastOp,
+			ts: Date.now(),
+			op: entry.op,
+			// Copied here and not by the caller: most books do not journal
+			o: { ...entry.o },
+		} as JournalLog;
+	};
+
 	private readonly _market = (
 		options: MarketOrderOptions,
 		incomingResponse?: IProcessOrder,
@@ -440,7 +460,7 @@ export class OrderBook {
 			iter = this.bids.maxPriceQueue;
 			sideToProcess = this.bids;
 		}
-		const priceBefore = this._marketPrice;
+		this.resetTradeRange();
 		while (
 			quantityToTrade > 0 &&
 			sideToProcess.len() > 0 &&
@@ -476,11 +496,6 @@ export class OrderBook {
 			}
 		}
 		response.quantityLeft = quantityToTrade;
-
-		if (response.err === null) {
-			this.executeConditionalOrder(options.side, priceBefore, response);
-		}
-
 		return response;
 	};
 
@@ -512,6 +527,10 @@ export class OrderBook {
 	): IProcessOrder => {
 		const response = this.validateMarketOrder(options);
 		if (response.err !== null) return response;
+		if (options.id != null && this.isDuplicateId(options.id)) {
+			response.err = CustomError(ERROR.ORDER_ALREDY_EXISTS);
+			return response;
+		}
 		const stopMarket = OrderFactory.createOrder({
 			...options,
 			type: OrderType.STOP_MARKET,
@@ -524,6 +543,10 @@ export class OrderBook {
 	): IProcessOrder => {
 		const response = this.validateLimitOrder(options);
 		if (response.err !== null) return response;
+		if (options.postOnly) {
+			response.err = CustomError(ERROR.INVALID_POST_ONLY);
+			return response;
+		}
 		const stopLimit = OrderFactory.createOrder({
 			...options,
 			type: OrderType.STOP_LIMIT,
@@ -536,9 +559,32 @@ export class OrderBook {
 		const response = this.validateLimitOrder(options);
 		/* node:coverage ignore next - Already validated with limit test */
 		if (response.err !== null) return response;
-		if (this.validateOCOOrder(options)) {
-			// We use the same ID for Stop Limit and Limit Order, since
-			// we check only on limit order for duplicated ids
+		const { stopLimitTimeInForce } = options;
+		if (
+			stopLimitTimeInForce != null &&
+			!validTimeInForce.includes(stopLimitTimeInForce)
+		) {
+			response.err = CustomError(ERROR.INVALID_TIF);
+			return response;
+		}
+		// Built up front so both legs are validated before the book is touched
+		const stopLimit = OrderFactory.createOrder({
+			type: OrderType.STOP_LIMIT,
+			id: options.id,
+			side: options.side,
+			size: options.size,
+			price: options.stopLimitPrice,
+			stopPrice: options.stopPrice,
+			timeInForce: stopLimitTimeInForce ?? TimeInForce.GTC,
+			isOCO: true,
+			accountId: options.accountId,
+			stpMode: options.stpMode,
+		});
+		if (
+			this.validateOCOOrder(options) &&
+			this.stopBook.validConditionalOrder(this._marketPrice, stopLimit)
+		) {
+			// Both legs share the ID, which validateLimitOrder has checked once
 			this._limit(
 				{
 					id: options.id,
@@ -546,25 +592,20 @@ export class OrderBook {
 					size: options.size,
 					price: options.price,
 					timeInForce: options.timeInForce,
+					postOnly: options.postOnly,
+					accountId: options.accountId,
+					stpMode: options.stpMode,
 				},
 				response,
 				options.stopPrice,
 			);
-			/* node:coverage ignore next - Already validated with limit test */
 			if (response.err !== null) return response;
 
-			const stopLimit = OrderFactory.createOrder({
-				type: OrderType.STOP_LIMIT,
-				id: options.id,
-				side: options.side,
-				size: options.size,
-				price: options.stopLimitPrice,
-				stopPrice: options.stopPrice,
-				timeInForce: options.stopLimitTimeInForce ?? TimeInForce.GTC,
-				isOCO: true,
-			});
-			this.stopBook.add(stopLimit);
-			response.done.push(stopLimit.toObject());
+			// The stop exists only if the limit leg rests without having traded
+			if (this.orders[options.id]?.ocoStopPrice !== undefined) {
+				this.stopBook.add(stopLimit);
+				response.done.push(stopLimit.toObject());
+			}
 		} else {
 			response.err = CustomError(ERROR.INVALID_CONDITIONAL_ORDER);
 		}
@@ -587,43 +628,73 @@ export class OrderBook {
 	private readonly restoreSnapshot = (snapshot: Snapshot): void => {
 		this._lastOp = snapshot.lastOp;
 		this._marketPrice = snapshot.marketPrice ?? 0;
-		for (const level of snapshot.bids) {
-			for (const order of level.orders) {
-				const newOrder = OrderFactory.createOrder(order);
-				this.orders[newOrder.id] = newOrder;
-				this.bids.append(newOrder);
-			}
+		const limits = [...snapshot.bids, ...snapshot.asks].flatMap(
+			(level) => level.orders,
+		);
+		const stops = [
+			...(snapshot.stopBook?.bids ?? []),
+			...(snapshot.stopBook?.asks ?? []),
+		].flatMap((level) => level.orders);
+		if (![...limits, ...stops].every(({ size }) => isValidSize(size))) {
+			throw CustomError(ERROR.INVALID_QUANTITY);
 		}
 
-		for (const level of snapshot.asks) {
-			for (const order of level.orders) {
-				const newOrder = OrderFactory.createOrder(order);
-				this.orders[newOrder.id] = newOrder;
-				this.asks.append(newOrder);
-			}
+		const limitById = new Map(limits.map((order) => [String(order.id), order]));
+		if (limitById.size < limits.length) {
+			throw CustomError(ERROR.ORDER_ALREDY_EXISTS);
 		}
+		const linkedStops = this.findLinkedStops(limitById, stops);
+		for (const stop of stops) {
+			let { size } = stop;
+			if (isOCOStop(stop)) {
+				if (linkedStops.get(String(stop.id)) !== stop) continue;
+				size = (limitById.get(String(stop.id)) as ILimitOrder).size;
+			}
+			// With two stops, the wrong one could be removed, resized or left pending
+			if (this.stopBook.get(stop.id) !== undefined) {
+				throw CustomError(ERROR.ORDER_ALREDY_EXISTS);
+			}
+			// @ts-expect-error // TODO fix types
+			this.stopBook.add(OrderFactory.createOrder({ ...stop, size }));
+		}
+		for (const limit of limits) {
+			const order = OrderFactory.createOrder({
+				...limit,
+				ocoStopPrice: linkedStops.get(String(limit.id))?.stopPrice,
+			});
+			this.orders[order.id] = order;
+			(order.side === Side.BUY ? this.bids : this.asks).append(order);
+		}
+	};
 
-		if (snapshot.stopBook?.bids?.length > 0) {
-			for (const level of snapshot.stopBook.bids) {
-				for (const order of level.orders) {
-					// @ts-expect-error // TODO fix types
-					const newOrder = OrderFactory.createOrder(order);
-					// @ts-expect-error // TODO fix types
-					this.stopBook.add(newOrder);
-				}
+	/**
+	 * The stop leg of each OCO in a snapshot, by ID. Versions before 11 could save a
+	 * limit leg without `ocoStopPrice` or with a wrong one, and could leave the stop
+	 * pending when its limit leg had traded or was gone: such a stop is not returned.
+	 */
+	private readonly findLinkedStops = (
+		limitById: Map<string, ILimitOrder>,
+		stops: IStopOrder[],
+	): Map<string, IStopOrder> => {
+		const linked = new Map<string, IStopOrder>();
+		for (const stop of stops) {
+			if (!isOCOStop(stop)) continue;
+			const id = String(stop.id);
+			const limit = limitById.get(id);
+			if (limit?.side !== stop.side || limit.size < limit.origSize) continue;
+			// An ID used again can have two stops: take the one that the limit leg refers
+			// to, or else the newest
+			const other = linked.get(id);
+			const { ocoStopPrice } = limit;
+			if (
+				other === undefined ||
+				stop.stopPrice === ocoStopPrice ||
+				(other.stopPrice !== ocoStopPrice && stop.time > other.time)
+			) {
+				linked.set(id, stop);
 			}
 		}
-
-		if (snapshot.stopBook?.asks?.length > 0) {
-			for (const level of snapshot.stopBook.asks) {
-				for (const order of level.orders) {
-					// @ts-expect-error // TODO fix types
-					const newOrder = OrderFactory.createOrder(order);
-					// @ts-expect-error // TODO fix types
-					this.stopBook.add(newOrder);
-				}
-			}
-		}
+		return linked;
 	};
 
 	/**
@@ -637,17 +708,23 @@ export class OrderBook {
 		internalDeletion = false,
 	): ICancelOrder | undefined => {
 		const order = this.orders[orderID];
-		if (order === undefined) return;
-		delete this.orders[orderID];
-		const side = order.side === Side.BUY ? this.bids : this.asks;
-		const response: ICancelOrder = {
-			order: side.remove(order)?.toObject(),
-		};
+		const response: ICancelOrder = {};
+		if (order !== undefined) {
+			delete this.orders[orderID];
+			const side = order.side === Side.BUY ? this.bids : this.asks;
+			response.order = side.remove(order)?.toObject();
 
-		// Delete OCO Order only when the delete request comes from user
-		if (!internalDeletion && order.ocoStopPrice !== undefined) {
+			// Delete OCO Order only when the delete request comes from user
+			if (!internalDeletion && order.ocoStopPrice !== undefined) {
+				response.stopOrder = this.stopBook
+					.remove(order.side, orderID, order.ocoStopPrice)
+					?.toObject();
+			}
+		} else {
+			const stop = this.stopBook.get(orderID);
+			if (stop === undefined) return;
 			response.stopOrder = this.stopBook
-				.remove(order.side, orderID, order.ocoStopPrice)
+				.remove(stop.side, orderID, stop.stopPrice)
 				?.toObject();
 		}
 
@@ -717,7 +794,7 @@ export class OrderBook {
 			}
 		}
 		let bestPrice = iter();
-		const priceBefore = this._marketPrice;
+		this.resetTradeRange();
 		while (
 			quantityToTrade > 0 &&
 			sideToProcess.len() > 0 &&
@@ -764,8 +841,6 @@ export class OrderBook {
 			return;
 		}
 
-		this.executeConditionalOrder(side, priceBefore, response);
-
 		let order: LimitOrder;
 		const takerQty = size - quantityToTrade;
 		const makerQty = quantityToTrade;
@@ -784,7 +859,10 @@ export class OrderBook {
 				makerQty,
 				accountId: takerAccountId,
 				stpMode: stpMode,
-				...(ocoStopPrice !== undefined ? { ocoStopPrice } : {}),
+				// An OCO limit leg that traded on entry has no stop to refer to
+				...(ocoStopPrice !== undefined && takerQty === 0
+					? { ocoStopPrice }
+					: {}),
 			});
 			if (response.done.length > 0) {
 				response.partialQuantityProcessed = size - quantityToTrade;
@@ -830,69 +908,126 @@ export class OrderBook {
 		return order;
 	};
 
-	private readonly executeConditionalOrder = (
+	private readonly resetTradeRange = (): void => {
+		this.lowestTrade = Number.POSITIVE_INFINITY;
+		this.highestTrade = Number.NEGATIVE_INFINITY;
+	};
+
+	/**
+	 * Move the stop orders triggered by the last trades from the stop book to the
+	 * end of `queue`, starting from the given side
+	 */
+	private readonly collectTriggeredStops = (
 		side: Side,
-		priceBefore: number,
+		queue: StopOrder[],
+	): void => {
+		const { lowestTrade, highestTrade } = this;
+		if (lowestTrade > highestTrade) return; // No trades
+		this.resetTradeRange();
+		if (this.stopBook.isEmpty()) return;
+		const otherSide = side === Side.BUY ? Side.SELL : Side.BUY;
+		for (const stopSide of [side, otherSide]) {
+			for (const stopOrder of this.stopBook.takeTriggered(
+				stopSide,
+				lowestTrade,
+				highestTrade,
+			)) {
+				// Cancel the limit leg now, or a stop that runs earlier could fill it
+				if (stopOrder.type === OrderType.STOP_LIMIT && stopOrder.isOCO) {
+					this._cancelOrder(stopOrder.id, true);
+				}
+				queue.push(stopOrder);
+			}
+		}
+	};
+
+	private readonly executeStop = (stopOrder: StopOrder): IProcessOrder => {
+		const { id, side, size, accountId, stpMode } = stopOrder;
+		const response = this.getProcessOrderResponse(size);
+		// Only in a snapshot of a version before 11, which did not check these IDs
+		if (this.orders[id] !== undefined) {
+			response.err = CustomError(ERROR.ORDER_ALREDY_EXISTS);
+			return response;
+		}
+		if (stopOrder.type === OrderType.STOP_MARKET) {
+			return this._market({ id, side, size, accountId, stpMode }, response);
+		}
+		const { price, timeInForce } = stopOrder;
+		return this._limit(
+			{ id, side, size, price, timeInForce, accountId, stpMode },
+			response,
+		);
+	};
+
+	/**
+	 * Run the stop orders triggered by the submitted order, and those that they
+	 * trigger in turn, then merge their results into the response. Call it once
+	 * per operation, when the submitted order is concluded.
+	 */
+	private readonly settleStops = (
+		side: Side,
 		response: IProcessOrder,
 	): void => {
-		const pendingOrders = this.stopBook.getConditionalOrders(
-			side,
-			priceBefore,
-			this._marketPrice,
-		);
-		if (pendingOrders.length > 0) {
-			// The stop orders write to the same response, but quantityLeft belongs to
-			// the order that triggered them
-			const { quantityLeft } = response;
-			const toBeExecuted: StopOrder[] = [];
-			// Before get all orders to be executed and clean up the stop queue
-			// in order to avoid that an executed limit/market order run against
-			// the same stop order queue
-			pendingOrders.forEach((queue) => {
-				while (queue.len() > 0) {
-					const headOrder = queue.removeFromHead();
-					if (headOrder !== undefined) toBeExecuted.push(headOrder);
-				}
-				// Queue is empty now so remove the priceLevel
-				this.stopBook.removePriceLevel(side, queue.price);
+		const queue: StopOrder[] = [];
+		this.collectTriggeredStops(side, queue);
+		if (queue.length === 0) return;
+
+		const hasOwnPartial = response.partial !== null;
+		const stopResults: IStopResult[] = [];
+		response.stopResults = stopResults;
+		// The queue grows while it is iterated. Results are pushed one by one:
+		// concat would be quadratic, and spreading a long array overflows the stack
+		for (const stopOrder of queue) {
+			const {
+				done,
+				partial,
+				partialQuantityProcessed,
+				quantityLeft,
+				err,
+				stpExpired,
+			} = this.executeStop(stopOrder);
+			const order = stopOrder.toObject();
+			response.activated.push(order);
+			stopResults.push({
+				order,
+				done,
+				partial,
+				partialQuantityProcessed,
+				quantityLeft,
+				err,
+				...(stpExpired !== undefined ? { stpExpired } : {}),
 			});
-			toBeExecuted.forEach((stopOrder) => {
-				if (stopOrder.type === OrderType.STOP_MARKET) {
-					this._market(
-						{
-							id: stopOrder.id,
-							side: stopOrder.side,
-							size: stopOrder.size,
-							accountId: stopOrder.accountId,
-							stpMode: stopOrder.stpMode,
-						},
-						response,
-					);
-				} else {
-					if (stopOrder.isOCO) {
-						this._cancelOrder(stopOrder.id, true);
-					}
-					this._limit(
-						{
-							id: stopOrder.id,
-							side: stopOrder.side,
-							size: stopOrder.size,
-							price: stopOrder.price,
-							timeInForce: stopOrder.timeInForce,
-							accountId: stopOrder.accountId,
-							stpMode: stopOrder.stpMode,
-						},
-						response,
-					);
+			for (const doneOrder of done) response.done.push(doneOrder);
+			if (stpExpired !== undefined) {
+				response.stpExpired ??= [];
+				for (const expired of stpExpired) response.stpExpired.push(expired);
+			}
+			if (!hasOwnPartial) {
+				const restsUntraded =
+					stopOrder.type === OrderType.STOP_LIMIT &&
+					err === null &&
+					quantityLeft === stopOrder.size;
+				// An untraded IOC stop is not in the book, so there is nothing to report
+				const reported =
+					partial ?? (restsUntraded ? this.order(stopOrder.id) : undefined);
+				if (reported !== undefined) {
+					response.partial = reported;
+					response.partialQuantityProcessed = partialQuantityProcessed;
 				}
-				response.activated.push(stopOrder.toObject());
-			});
-			response.quantityLeft = quantityLeft;
+			}
+			this.collectTriggeredStops(stopOrder.side, queue);
 		}
 	};
 
 	private readonly replayJournal = (journal: JournalLog[]): void => {
 		for (const log of journal) {
+			// Skipping what an older version accepted would give a different book
+			const sized = (log.op === "u" ? log.o?.orderUpdate : log.o) as
+				| { size?: number }
+				| undefined;
+			if (sized?.size != null && !isValidSize(sized.size)) {
+				throw CustomError(ERROR.INVALID_JOURNAL_LOG);
+			}
 			switch (log.op) {
 				case "m": {
 					const { side, size } = log.o;
@@ -960,6 +1095,10 @@ export class OrderBook {
 					break;
 				default:
 					throw CustomError(ERROR.INVALID_JOURNAL_LOG);
+			}
+			// Also when journaling is off, so that a snapshot taken now is up to date
+			if (Number.isFinite(log.opId)) {
+				this._lastOp = log.opId;
 			}
 		}
 	};
@@ -1036,6 +1175,7 @@ export class OrderBook {
 									}
 									response.stpExpired.push(removedOrder.order);
 								}
+								this.removeLinkedStop(headOrder);
 								continue;
 							}
 							case SelfTradePreventionMode.EXPIRE_TAKER: {
@@ -1058,6 +1198,7 @@ export class OrderBook {
 									}
 									response.stpExpired.push(removedOrder.order);
 								}
+								this.removeLinkedStop(headOrder);
 								response.err = CustomError(ERROR.STP_TRIGGERED);
 								return response;
 							}
@@ -1084,19 +1225,31 @@ export class OrderBook {
 							response.done.push(canceledOrder.order);
 						}
 					}
-					// Remove linked OCO Stop Order if any
-					if (headOrder.ocoStopPrice !== undefined) {
-						this.stopBook.remove(
-							headOrder.side,
-							headOrder.id,
-							headOrder.ocoStopPrice,
-						);
-					}
+					this.removeLinkedStop(headOrder);
 					this._marketPrice = headOrder.price;
+					this.lowestTrade = Math.min(this.lowestTrade, headOrder.price);
+					this.highestTrade = Math.max(this.highestTrade, headOrder.price);
 				}
 			}
 		}
 		return response;
+	};
+
+	/** Tells whether a limit order at `price` would match at once */
+	private readonly crosses = (side: Side, price: number): boolean => {
+		const best =
+			side === Side.BUY ? this.asks.minPriceQueue() : this.bids.maxPriceQueue();
+		if (best === undefined) return false;
+		return side === Side.BUY
+			? this.greaterThanOrEqual(price, best.price())
+			: this.lowerThanOrEqual(price, best.price());
+	};
+
+	/** Remove the pending stop leg of an OCO limit order, if it has one */
+	private readonly removeLinkedStop = (order: LimitOrder): void => {
+		if (order.ocoStopPrice !== undefined) {
+			this.stopBook.remove(order.side, order.id, order.ocoStopPrice);
+		}
 	};
 
 	/**
@@ -1200,6 +1353,11 @@ export class OrderBook {
 		return false;
 	};
 
+	// IDs are unique across resting and pending stop orders
+	private readonly isDuplicateId = (id: string): boolean => {
+		return this.orders[id] !== undefined || this.stopBook.get(id) !== undefined;
+	};
+
 	private readonly validateMarketOrder = (
 		order: MarketOrderOptions | StopMarketOrderOptions,
 	): IProcessOrder => {
@@ -1210,8 +1368,13 @@ export class OrderBook {
 			return response;
 		}
 
-		if (!isPositiveFinite(order.size)) {
+		if (!isValidSize(order.size)) {
 			response.err = CustomError(ERROR.INSUFFICIENT_QUANTITY);
+			return response;
+		}
+
+		if (isUnknownStpMode(order.stpMode)) {
+			response.err = CustomError(ERROR.INVALID_STP_MODE);
 			return response;
 		}
 		return response;
@@ -1227,12 +1390,17 @@ export class OrderBook {
 			return response;
 		}
 
-		if (this.orders[options.id] !== undefined) {
+		if (options.id == null) {
+			response.err = CustomError(ERROR.INVALID_ORDER_ID);
+			return response;
+		}
+
+		if (this.isDuplicateId(options.id)) {
 			response.err = CustomError(ERROR.ORDER_ALREDY_EXISTS);
 			return response;
 		}
 
-		if (!isPositiveFinite(options.size)) {
+		if (!isValidSize(options.size)) {
 			response.err = CustomError(ERROR.INVALID_QUANTITY);
 			return response;
 		}
@@ -1247,6 +1415,11 @@ export class OrderBook {
 			!validTimeInForce.includes(options.timeInForce)
 		) {
 			response.err = CustomError(ERROR.INVALID_TIF);
+			return response;
+		}
+
+		if (isUnknownStpMode(options.stpMode)) {
+			response.err = CustomError(ERROR.INVALID_STP_MODE);
 			return response;
 		}
 		return response;

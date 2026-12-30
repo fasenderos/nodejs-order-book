@@ -6,6 +6,8 @@ import { type IStopOrder, OrderType, Side, type StopOrder } from "./types";
 export class StopBook {
 	private readonly bids: StopSide;
 	private readonly asks: StopSide;
+	// Pending stop orders by ID
+	private orders: { [key: string]: StopOrder } = Object.create(null);
 
 	constructor() {
 		this.bids = new StopSide(Side.BUY);
@@ -15,6 +17,17 @@ export class StopBook {
 	add = (order: StopOrder): void => {
 		const stopSide = order.side === Side.BUY ? this.bids : this.asks;
 		stopSide.append(order);
+		this.orders[order.id] = order;
+	};
+
+	isEmpty = (): boolean => {
+		return (
+			this.bids.priceTree().length === 0 && this.asks.priceTree().length === 0
+		);
+	};
+
+	get = (id: string): StopOrder | undefined => {
+		return this.orders[id];
 	};
 
 	remove = (
@@ -23,7 +36,9 @@ export class StopBook {
 		stopPrice: number,
 	): StopOrder | undefined => {
 		const stopSide = side === Side.BUY ? this.bids : this.asks;
-		return stopSide.remove(id, stopPrice);
+		const order = stopSide.remove(id, stopPrice);
+		if (order !== undefined) delete this.orders[id];
+		return order;
 	};
 
 	removePriceLevel = (side: Side, priceLevel: number): void => {
@@ -38,6 +53,26 @@ export class StopBook {
 	): StopQueue[] => {
 		const stopSide = side === Side.BUY ? this.bids : this.asks;
 		return stopSide.between(priceBefore, marketPrice);
+	};
+
+	/**
+	 * Remove and return the stop orders of one side that are triggered by trades
+	 * between `low` and `high`, furthest stop price first, then by time
+	 */
+	takeTriggered = (side: Side, low: number, high: number): StopOrder[] => {
+		const queues =
+			side === Side.BUY
+				? this.getConditionalOrders(side, 0, high)
+				: this.getConditionalOrders(side, low, Number.POSITIVE_INFINITY);
+		const triggered: StopOrder[] = [];
+		for (const queue of queues) {
+			for (const order of queue.toArray()) {
+				delete this.orders[order.id];
+				triggered.push(order);
+			}
+			this.removePriceLevel(side, queue.price);
+		}
+		return triggered;
 	};
 
 	/**

@@ -512,7 +512,10 @@ void test("test stop_market order", () => {
 		const activatedStopOrder = resp.activated[0];
 		assert.equal(JSON.stringify(activatedStopOrder), JSON.stringify(stopOrder));
 		assert.equal(resp.done.length, 2);
-		assert.equal(resp.partial, null);
+		// The market order's own partial, which the stop order then consumed
+		assert.equal(resp.partial?.id, "sell-120");
+		assert.equal(resp.partialQuantityProcessed, 1);
+		assert.equal(resp.stopResults?.[0].partial, null);
 		assert.equal(resp.err, null);
 	}
 
@@ -697,9 +700,12 @@ void test("test stop_limit order", () => {
 		assert.equal(JSON.stringify(activatedStopOrder), JSON.stringify(stopOrder));
 		assert.equal(resp.done.length, 3);
 
-		// The stop order becomes a LimitOrder
+		assert.equal(resp.stopResults?.length, 1);
+		assert.equal(resp.stopResults?.[0].order.id, stopOrder.id);
+
+		// The partial belongs to the market order, not to the stop order
 		const partialOrder = resp.partial as ILimitOrder;
-		assert.equal(partialOrder.id, stopOrder.id);
+		assert.equal(partialOrder.id, "sell-140");
 		assert.equal(partialOrder.type, OrderType.LIMIT);
 		assert.equal(resp.err, null);
 	}
@@ -771,9 +777,12 @@ void test("test stop_limit order", () => {
 		assert.equal(JSON.stringify(activatedStopOrder), JSON.stringify(stopOrder));
 		assert.equal(resp.done.length, 3);
 
-		// The stop order becomes a LimitOrder
+		assert.equal(resp.stopResults?.length, 1);
+		assert.equal(resp.stopResults?.[0].order.id, stopOrder.id);
+
+		// The partial belongs to the market order, not to the stop order
 		const partialOrder = resp.partial as ILimitOrder;
-		assert.equal(partialOrder.id, stopOrder.id);
+		assert.equal(partialOrder.id, "buy-60");
 		assert.equal(partialOrder.type, OrderType.LIMIT);
 		assert.equal(resp.err, null);
 	}
@@ -943,7 +952,7 @@ void test("test oco order", () => {
 
 	// Removing the limit order should remove also the stop limit
 	const response = ob.cancel("oco-sell-2");
-	assert.equal(response?.order.id, "oco-sell-2");
+	assert.equal(response?.order?.id, "oco-sell-2");
 	assert.equal(response?.stopOrder?.id, "oco-sell-2");
 
 	// Recreate the same OCO with the createOrder method

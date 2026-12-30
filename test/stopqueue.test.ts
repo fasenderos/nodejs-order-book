@@ -8,8 +8,8 @@ void test("it should append/remove orders from queue", () => {
 	const price = 100;
 	const stopPrice = 90;
 	const oq = new StopQueue(price);
-	// Test edge case where head is undefined (queue is empty)
-	assert.equal(oq.removeFromHead(), undefined);
+	// Test edge case where the queue is empty
+	assert.equal(oq.remove("order1"), undefined);
 
 	// Test append()
 	const order1 = OrderFactory.createOrder({
@@ -72,11 +72,11 @@ void test("it should append/remove orders from queue", () => {
 	assert.deepStrictEqual(orders[3].toObject(), order4.toObject());
 
 	// Test remove()
-	assert.deepStrictEqual(oq.removeFromHead(), order1);
+	assert.deepStrictEqual(oq.remove(order1.id), order1);
 	assert.deepStrictEqual(oq.remove(order4.id), order4);
 	assert.equal(oq.len(), 2);
 
-	assert.deepStrictEqual(oq.removeFromHead(), order2);
+	assert.deepStrictEqual(oq.remove(order2.id), order2);
 	assert.equal(oq.len(), 1);
 
 	assert.equal(oq.remove("fake-id"), undefined);

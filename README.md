@@ -24,7 +24,9 @@ Designed for trading systems, exchanges, and HFT simulations. </br></br>
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Usage](#usage)
-- [Conditional Orders](#conditional-orders)
+  - [Conditional Orders](#conditional-orders)
+- [Order Sizes](#order-sizes)
+- [Order IDs](#order-ids)
 - [Primary Functions](#primary-functions)
   - [createOrder()](#createorder)
   - [limit()](#limit)
@@ -34,12 +36,16 @@ Designed for trading systems, exchanges, and HFT simulations. </br></br>
   - [oco()](#oco)
   - [modify()](#modify)
   - [cancel()](#cancel)
+- [When Stop Orders Run](#when-stop-orders-run)
 - [Understanding Order Results](#understanding-order-results)
+  - [Results of triggered stops](#results-of-triggered-stops)
+- [Error Codes](#error-codes)
 - [Self-Trade Prevention (STP)](#self-trade-prevention-stp)
 - [Order Book Options](#order-book-options)
   - [Snapshot](#snapshot)
   - [Journal Logs](#journal-logs)
   - [Enable Journaling](#enable-journaling)
+- [Upgrading to v11](#upgrading-to-v11)
 - [Development](#development)
 - [Contributing](#contributing)
 - [License](#license)
@@ -77,7 +83,7 @@ console.log(result.partial)  // Partial fill, if any
 
 ## Requirements
 
-- **Node.js** 18+ (ES2022 target)
+- **Node.js** 20+ (ES2022 target)
 - **npm**, **yarn**, or **pnpm**
 
 ## Installation
@@ -144,10 +150,10 @@ ob.limit({
 
 ob.market({ side: 'buy' | 'sell', size: number })
 
+// Pass size, price or both
 ob.modify(orderID: string, {
-      side: 'buy' | 'sell',
-      size: number,
-      price: number
+      size?: number,
+      price?: number
 })
 
 ob.cancel(orderID: string)
@@ -169,6 +175,7 @@ ob.createOrder({
       price?: number,
       id?: string,
       stopPrice?: number,
+      stopLimitPrice?: number,
       timeInForce?: 'GTC' | 'FOK' | 'IOC',
       stopLimitTimeInForce?: 'GTC' | 'FOK' | 'IOC'
 })
@@ -185,7 +192,8 @@ ob.stopLimit({
 ob.stopMarket({
       side: 'buy' | 'sell',
       size: number,
-      stopPrice: number
+      stopPrice: number,
+      id?: string
 })
 
 ob.oco({
@@ -199,6 +207,39 @@ ob.oco({
       stopLimitTimeInForce?: 'GTC' | 'FOK' | 'IOC'
 })
 ```
+
+See [When Stop Orders Run](#when-stop-orders-run) for how they are triggered.
+
+## Order Sizes
+
+Sizes must be **positive integers in the smallest unit** of the base currency, for example satoshi instead of BTC. Prices may be decimal.
+
+```ts
+import { OrderBook, Side } from 'nodejs-order-book'
+
+const SATOSHI = 100_000_000 // 1 BTC
+const toSatoshi = (btc: number) => Math.round(btc * SATOSHI)
+
+const ob = new OrderBook()
+ob.limit({ side: Side.SELL, id: 'sell-1', size: toSatoshi(0.7), price: 64250.5 })
+ob.limit({ side: Side.SELL, id: 'sell-2', size: toSatoshi(0.1), price: 64250.5 })
+
+const result = ob.limit({ side: Side.BUY, id: 'buy-1', size: toSatoshi(0.8), price: 64250.5 })
+
+console.log(result.quantityLeft) // 0
+console.log(ob.depth()) // [ [], [] ]
+```
+
+A size can be at most `Number.MAX_SAFE_INTEGER` (2^53 - 1), and so should the total size of a price level, which is not checked.
+
+Any other size is rejected: `limit`, `stopLimit` and `oco` return `INVALID_QUANTITY`, `market` and `stopMarket` return `INSUFFICIENT_QUANTITY`, and `modify` returns `INVALID_PRICE_OR_QUANTITY`. The reason is that floating point arithmetic makes decimal sizes unreliable: `0.7 + 0.1` is `0.7999999999999999`, so a `FOK` order for `0.8` would be rejected although the liquidity is there.
+
+## Order IDs
+
+- An ID is unique across resting orders and pending stop orders. A duplicate is rejected with `ORDER_ALREDY_EXISTS`. The two legs of an [OCO](#oco) order share one ID.
+- `limit`, `stopLimit` and `oco` require an ID, otherwise they return `INVALID_ORDER_ID`. `stopMarket` generates one when it is missing: you find it in `done[0].id` of the response.
+- Any string is a valid ID. Numeric IDs passed from plain JavaScript are the same ID as their string form (`1` and `'1'`).
+- An ID can be used again once no resting or pending order holds it, for example after it was filled or canceled.
 
 ## Primary Functions
 
@@ -243,14 +284,17 @@ ob.createOrder({
       type: 'stop_market',
       side: 'buy' | 'sell',
       size: number,
-      stopPrice: number
+      stopPrice: number,
+      id?: string
 })
 
 // OCO order
 ob.createOrder({
       type: 'oco',
       side: 'buy' | 'sell',
+      id: string,
       size: number,
+      price: number,
       stopPrice: number,
       stopLimitPrice: number,
       timeInForce?: 'GTC' | 'FOK' | 'IOC',
@@ -391,6 +435,8 @@ ob.stopLimit({
 })
 ```
 
+A stop limit order does not support `postOnly`: `true` is rejected with `INVALID_POST_ONLY`.
+
 ### stopMarket()
 
 Create a stop market order.
@@ -400,21 +446,35 @@ Create a stop market order.
  * @param options.side - `sell` or `buy`
  * @param options.size - How much of currency you want to trade in units of base currency
  * @param options.stopPrice - The price at which the order is triggered
+ * @param options.id - Unique order ID. Generated when missing
  * @returns An object with the result of the processed order or an error.
  */
 ob.stopMarket({
       side: 'buy' | 'sell',
       size: number,
-      stopPrice: number
+      stopPrice: number,
+      id?: string
 })
 ```
 
 ### oco()
 
-Create an OCO (One-Cancels-the-Other) order. An OCO combines a `stop_limit` and a `limit` order: when one is triggered or filled, the other is automatically canceled. Both orders share the same `side` and `size`. If you cancel one, the entire OCO pair is canceled.
+Create an OCO (One-Cancels-the-Other) order. An OCO combines a `stop_limit` and a `limit` order: when one is triggered, or trades even partially, the other is automatically canceled. Both orders share the same `side` and `size`. If you cancel one, the entire OCO pair is canceled.
 
 For BUY orders: `stopPrice` must be above the current price, `price` below.
 For SELL orders: `stopPrice` must be below the current price, `price` above.
+
+The stop leg follows the stop limit rule too: `stopPrice <= stopLimitPrice` to buy, `stopPrice >= stopLimitPrice` to sell.
+
+On entry:
+
+- The stop leg is created only if the limit leg rests on the book without having traded. In that case `done` lists the stop.
+- If the limit leg trades at all, or expires (`IOC`), there is no stop and `done` does not list it.
+- If the limit leg is rejected, nothing is created.
+
+Later, whenever the limit leg trades or leaves the book, including by [Self-Trade Prevention](#self-trade-prevention-stp), the stop goes with it.
+
+`accountId` and `stpMode` apply to both legs, `postOnly` to the limit leg only.
 
 ```ts
 /**
@@ -426,6 +486,7 @@ For SELL orders: `stopPrice` must be below the current price, `price` above.
  * @param options.stopLimitPrice - The stop_limit order price, in units of the quote currency
  * @param options.timeInForce - Time-in-force of the limit order. GTC, FOK, IOC. Default is GTC
  * @param options.stopLimitTimeInForce - Time-in-force of the stop_limit order. GTC, FOK, IOC. Default is GTC
+ * @param options.postOnly - Applies to the limit order only. Default is `false`
  * @returns An object with the result of the processed order or an error.
  */
 ob.oco({
@@ -435,6 +496,7 @@ ob.oco({
       price: number,
       stopPrice: number,
       stopLimitPrice: number,
+      postOnly?: boolean,
       timeInForce?: 'GTC' | 'FOK' | 'IOC',
       stopLimitTimeInForce?: 'GTC' | 'FOK' | 'IOC'
 })
@@ -443,6 +505,15 @@ ob.oco({
 ### modify()
 
 Modify an existing order by ID. When an order is modified (price or quantity), it is treated as a new entry: under price-time-priority, it moves to the back of the matching queue.
+
+What `modify` keeps and changes:
+
+- `accountId` is kept, while `stpMode` is reset to `NONE`. The stop leg of an OCO keeps its own `stpMode`.
+- A `postOnly` order that would match at the new price is rejected with `LIMIT_ORDER_POST_ONLY` and stays as it was, keeping its place in the queue.
+- An OCO order keeps its stop leg, which takes the new size. If the modified order trades at once, even partially, the stop is canceled.
+- A modified order that trades can trigger [stop orders](#when-stop-orders-run).
+
+Only resting limit orders can be modified: a pending stop order returns `ORDER_NOT_FOUND`.
 
 ```ts
 /**
@@ -486,12 +557,13 @@ bids: 90  -> 5      90  -> 5
 
 ### cancel()
 
-Remove an existing order by ID from the order book.
+Remove a resting order or a pending stop order by ID.
 
 ```ts
 /**
  * @param orderID - The ID of the order to remove
- * @returns The removed order if found, or `undefined`
+ * @returns `undefined` if not found, otherwise an object with `order` (the resting order)
+ * and/or `stopOrder` (the pending stop order)
  */
 ob.cancel(orderID: string)
 ```
@@ -508,20 +580,45 @@ bids: 90  -> 5      90  -> 5
       80  -> 1      80  -> 1
 ```
 
+Canceling a pending stop order returns it in `stopOrder`, with no `order`. Canceling an OCO returns both legs.
+
+```ts
+import { OrderBook, Side } from 'nodejs-order-book'
+
+const ob = new OrderBook()
+ob.stopMarket({ side: Side.BUY, id: 'stop-1', size: 2, stopPrice: 105 })
+
+const canceled = ob.cancel('stop-1')
+
+console.log(canceled?.order) // undefined
+console.log(canceled?.stopOrder?.id) // stop-1
+console.log(ob.cancel('stop-1')) // undefined
+```
+
+## When Stop Orders Run
+
+- The order you submit finishes first: it is matched, then rested, expired or rejected. Only then are stop orders triggered. A remainder left on the book therefore has priority over the stop orders that its own trades trigger, and those stops may trade against it.
+- Stops are triggered only by trades, and by every price traded, not just the last one: a buy stop when the highest trade price reaches its `stopPrice` (`>=`), a sell stop when the lowest one does (`<=`).
+- This applies to stops of both sides, after `market`, `limit`, `oco` and `modify`, also when Self-Trade Prevention stopped your order after it traded.
+- Triggered stops run one at a time, first in, first out: those on the side of your order first. Buy stops run from the highest `stopPrice` down, sell stops from the lowest up, and stops with the same `stopPrice` from the oldest. Stops triggered by the trades of a stop join the end of the queue.
+- When an OCO stop is triggered, its limit leg is canceled at that moment.
+- A stop that fails (for example a `FOK` that can't be filled) does not affect the other stops or the `err` of your order.
+
 ## Understanding Order Results
 
 When creating an order, the library returns an `IProcessOrder` object:
 
 ```ts
 interface IProcessOrder {
-  done: IOrder[];                    // Fully consumed orders
+  done: IOrder[];                    // Fully consumed orders, including those of triggered stops
   activated: IStopOrder[];           // Triggered stop orders (stop limit, stop market, OCO)
   partial: ILimitOrder | null;       // Partially consumed limit order (if any)
-  quantityLeft: number;              // Unfilled quantity of the taker order
+  quantityLeft: number;              // Unfilled quantity of the submitted order
   partialQuantityProcessed: number;  // Quantity consumed from the order in 'partial'
-  err: OrderBookError | null;
+  err: OrderBookError | null;        // Error of the submitted order
   log?: JournalLog;                  // Journal entry (only when enableJournaling is true)
   stpExpired?: IOrder[];             // Orders expired due to Self-Trade Prevention
+  stopResults?: IStopResult[];       // Result of each triggered stop, only if any was triggered
 }
 ```
 
@@ -536,14 +633,61 @@ interface IProcessOrder {
 | MARKET | Fully or partially filled | ❌ NO | ❌ NO | `>= 0` |
 
 **Key facts:**
-- **Market orders never appear in `done[]` or `partial`** - only the matched maker orders appear
+- **Market orders never appear in `done[]` or `partial`** - only the matched maker orders appear (and, if stops were triggered, the orders reported for them)
 - **Limit orders fully filled**: Taker appears in `done[]` alongside matched makers
 - **Limit orders partially filled**: Taker appears in `partial`, matched makers appear in `done[]`
 - **`quantityLeft`**: Always represents unfilled quantity of the taker, regardless of where it appears
+- **Triggered stops**: the table describes the order you submitted. `done[]` also holds the entries of the triggered stops, see [Results of triggered stops](#results-of-triggered-stops)
 
 > **Note on `activated[]`**: When a stop limit, stop market, or OCO order is triggered, the triggered order(s) appear in the `activated` array. These are orders that were resting in the stop book and have now been activated for matching.
 >
 > **Note on `stpExpired[]`**: When Self-Trade Prevention is configured and triggered, expired orders are listed in `stpExpired`. See [Self-Trade Prevention (STP)](#self-trade-prevention-stp) for details.
+
+### Results of triggered stops
+
+When an order triggers stop orders, `stopResults` holds one entry per stop, in execution order. Each entry reads like the response of a stand-alone order:
+
+```ts
+interface IStopResult {
+  order: IStopOrder;                 // The stop order, as listed in 'activated'
+  done: IOrder[];
+  partial: ILimitOrder | null;
+  partialQuantityProcessed: number;
+  quantityLeft: number;
+  err: OrderBookError | null;
+  stpExpired?: IOrder[];
+}
+```
+
+The top-level fields combine them with the order you submitted:
+
+- `err` and `quantityLeft` are those of your order only.
+- `done` lists the entries of your order, then those of each stop. The price of your order in `done` is the average of its own trades.
+- `activated` and `stpExpired` list everything.
+- `partial` and `partialQuantityProcessed` are those of your order when it has a partial. Otherwise they come from the last stop that either has a partial or rests on the book without having traded (reported with `partialQuantityProcessed: 0`).
+
+The top-level `partial` describes the moment your order finished, so a stop may consume that maker further. A maker partly consumed by your order and then fully consumed by a stop appears both in `partial` and in `done`:
+
+```ts
+import { OrderBook, Side } from 'nodejs-order-book'
+
+const ob = new OrderBook()
+ob.limit({ side: Side.SELL, id: 'sell-100', size: 5, price: 100 })
+ob.limit({ side: Side.SELL, id: 'sell-110', size: 5, price: 110 })
+ob.stopMarket({ side: Side.BUY, id: 'stop-1', size: 3, stopPrice: 105 })
+
+// Buys 5 at 100 and 2 at 110, which triggers the stop for the remaining 3
+const result = ob.market({ side: Side.BUY, size: 7 })
+
+console.log(result.partial?.id, result.partial?.size) // sell-110 3
+console.log(result.partialQuantityProcessed) // 2
+console.log(result.done.map((order) => order.id)) // [ 'sell-100', 'sell-110' ]
+
+for (const stop of result.stopResults ?? []) {
+  console.log(stop.order.id, stop.done.map((order) => order.id)) // stop-1 [ 'sell-110' ]
+  console.log(stop.quantityLeft, stop.err) // 0 null
+}
+```
 
 ### What is `partialQuantityProcessed`?
 
@@ -803,6 +947,7 @@ Stop orders preserve the `stpMode` they were created with. When a stop order is 
 ```ts
 ob.createOrder({
   type: OrderType.STOP_LIMIT,
+  id: 'stop-order',
   side: Side.BUY,
   size: 3,
   price: 110,
@@ -818,7 +963,19 @@ ob.createOrder({
 - If no `accountId` is specified on either side, STP is **not** triggered (backward compatible).
 - If no `stpMode` is specified, it defaults to `NONE` (no prevention).
 - Stop market and stop limit orders preserve the `stpMode` and apply it when triggered.
-- Modify operations reset `stpMode` to `NONE`.
+- Modify operations keep `accountId` and reset `stpMode` to `NONE` on the limit order. The stop leg of an OCO keeps its own `stpMode`.
+- An unknown `stpMode` is rejected with `INVALID_STP_MODE`.
+- On an [OCO](#oco) order, `accountId` and `stpMode` apply to both legs. If STP expires the limit leg, the stop leg is removed too.
+
+## Error Codes
+
+`err.code` can be compared with the exported `ErrorCodes`, for example `ErrorCodes.ORDER_ALREDY_EXISTS`. Recently added codes:
+
+| Error | Code | Returned when |
+|-------|------|---------------|
+| `INVALID_ORDER_ID` | `1111` | `limit`, `stopLimit` or `oco` is called without an ID |
+| `INVALID_STP_MODE` | `1112` | `stpMode` is not a `SelfTradePreventionMode` |
+| `INVALID_POST_ONLY` | `1113` | `postOnly: true` on a stop limit order |
 
 ## Order Book Options
 
@@ -833,7 +990,7 @@ A `snapshot` represents the state of the order book at a specific point in time.
 - `stopBook`: An object with `bids` and `asks` properties related to every `StopOrder` in the order book.
 - `ts`: A Unix timestamp of when the snapshot was taken.
 - `lastOp`: The ID of the last operation included in the snapshot.
-- `marketPrice`: The price of the last trade. Stop and OCO orders are validated and triggered against it. Snapshots taken before v10.2.1 don't include it, so after restoring one of those the market price is `0` until the next trade.
+- `marketPrice`: The price of the last trade. New stop and OCO orders are validated against it, but only trades trigger them, see [When Stop Orders Run](#when-stop-orders-run). Snapshots taken before v10.2.1 don't include it, so after restoring one of those the market price is `0` until the next trade.
 
 Snapshots are crucial for restoring the order book to a previous state. The order book can restore from a snapshot before processing any journal logs, ensuring consistency and accuracy. After taking a snapshot, you can safely remove all logs preceding the `lastOp` id.
 
@@ -866,26 +1023,70 @@ const ob = new OrderBook({
 
 ### Journal Logs
 
-The `journal` option accepts an array of journal logs (obtained by setting `enableJournaling` to `true`). When provided, the order book replays all operations, restoring its state to match the last log.
+The `journal` option accepts an array of journal logs (obtained by setting `enableJournaling` to `true`). When provided, the order book replays all operations, restoring its state to match the last log. Replay a journal with the same matching rules that wrote it, see [Upgrading to v11](#upgrading-to-v11).
 
 ```ts
 const logs = await getLogs()
-const ob = new OrderBook({ journal: logs, enableJournalLog: true })
+const ob = new OrderBook({ journal: logs, enableJournaling: true })
 ```
 
 Combining snapshots with journaling gives you full state persistence and auditability.
 
 ### Enable Journaling
 
-When `enableJournaling` is `true`, the property `log` is attached to every operation response. These logs should be persisted and can be used to restore the order book on restart.
+When `enableJournaling` is `true`, the property `log` is attached to the response of every operation that succeeded, or that changed the book before failing (for example, Self-Trade Prevention after some trades). Operations rejected without changes have no `log`. These logs should be persisted and can be used to restore the order book on restart.
 
 ```ts
 const ob = new OrderBook({ enableJournaling: true }) // false by default
 
-// After every operation, save the log
+// After every operation, save the log if there is one
 const order = ob.limit({ side: "sell", id: "uniqueID", size: 55, price: 100 })
-await saveLog(order.log)
+if (order.log) await saveLog(order.log)
 ```
+
+## Upgrading to v11
+
+v11 needs Node.js 20 or later and accepts only [integer sizes](#order-sizes). The matching rules changed too: stop orders run [after the submitted order](#when-stop-orders-run), and some operations that were accepted are now rejected, for example a stop limit with `postOnly`, an unknown `stpMode`, or a duplicate or missing ID. A journal written by an older version can therefore replay to a different book. Do not replay it with v11:
+
+1. With the old version, take a [snapshot](#snapshot) with `ob.snapshot()` and save it.
+2. If your sizes are decimal, convert every order in the snapshot to integer units:
+
+   ```ts
+   const UNIT = 100_000_000 // 1 BTC in satoshi
+   const toUnits = (n: number) => Math.round(n * UNIT)
+
+   const { bids, asks, stopBook } = snapshot
+   for (const { orders } of [...bids, ...asks]) {
+     for (const order of orders) {
+       order.size = toUnits(order.size)
+       order.origSize = toUnits(order.origSize)
+       order.makerQty = toUnits(order.makerQty)
+       order.takerQty = toUnits(order.takerQty)
+     }
+   }
+   for (const { orders } of [...stopBook.bids, ...stopBook.asks]) {
+     for (const order of orders) order.size = toUnits(order.size)
+   }
+   ```
+
+   An order smaller than half a unit becomes `0`: remove it from the snapshot.
+3. Start v11 from that snapshot, with an empty journal.
+
+What v11 does with a snapshot taken by an older version:
+
+- It throws `INVALID_QUANTITY` if a size is not a positive integer.
+- It drops the stop of an [OCO](#oco) whose limit order has already traded or is gone. Older versions could leave such a stop pending, and it could still trigger. The other OCO stops take the size of their limit order.
+- If an OCO still has two stops, it keeps the one at the `ocoStopPrice` of the limit order, or the newest if none matches.
+- After that, it throws `ORDER_ALREDY_EXISTS` if two resting orders, or two stop orders, have the same ID. Remove one of them from the snapshot, or give it another ID.
+- It keeps a stop order that has the same ID as a resting order, which older versions allowed. If the stop is triggered while that order is still on the book, it does not run, and its entry in [`stopResults`](#results-of-triggered-stops) has the error `ORDER_ALREDY_EXISTS`.
+- Two cases can't be recognized, and the order keeps an OCO stop of its own size: a plain limit order that reused the ID of a leftover OCO stop on the same side, and an OCO limit order that traded when it was placed and was then modified.
+
+Other changes that existing code can notice:
+
+- When stop orders are triggered, `partial` now belongs to the order you submitted, if it has a partial. The stops' own partials are in [`stopResults`](#results-of-triggered-stops). An `IOC` stop limit that is triggered without trading is no longer reported in `partial`.
+- `ICancelOrder.order` is optional, because `cancel()` can now return a pending stop order alone. TypeScript projects may need to check it.
+- An [OCO](#oco) limit leg that trades or expires on entry leaves no stop order.
+- An OCO stop leg must satisfy the stop limit price rule, and its `stopLimitTimeInForce` must be valid.
 
 ## Development
 

@@ -144,7 +144,7 @@ function spamLimitRandomOrders (
   const quantity = gaussian(quantityMean, quantityVariance)
   for (let i = 1; i < count; i++) {
     const price_ = price.ppf(Math.random())
-    const quantity_ = quantity.ppf(Math.random())
+    const quantity_ = Math.round(quantity.ppf(Math.random()))
     book.limit({ side: 'buy', id: i.toString(), size: 100, price: price_ })
     // random submit a market order
     if (i % orderEvery === 0) book.market({ side: 'sell', size: quantity_ })
@@ -185,7 +185,7 @@ function spamLimitManyMarketOrders (
 
   for (let i = 1; i < count; i++) {
     const price_ = price.ppf(Math.random())
-    const quantity_ = quantity.ppf(Math.random())
+    const quantity_ = Math.round(quantity.ppf(Math.random()))
     book.limit({ side: 'buy', id: i.toString(), size: 100, price: price_ })
     book.market({ side: 'sell', size: quantity_ })
   }
