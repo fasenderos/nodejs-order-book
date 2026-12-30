@@ -81,8 +81,5 @@
     "trading-algorithm",
     "typescript",
     "trading"
-  ],
-  "engines": {
-    "node": ">=20"
-  }
+  ]
 }
