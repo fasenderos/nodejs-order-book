@@ -45,7 +45,7 @@ Designed for trading systems, exchanges, and HFT simulations. </br></br>
   - [Snapshot](#snapshot)
   - [Journal Logs](#journal-logs)
   - [Enable Journaling](#enable-journaling)
-- [Upgrading](#upgrading)
+- [Upgrading to v11](#upgrading-to-v11)
 - [Development](#development)
 - [Contributing](#contributing)
 - [License](#license)
@@ -83,7 +83,7 @@ console.log(result.partial)  // Partial fill, if any
 
 ## Requirements
 
-- **Node.js** 18+ (ES2022 target)
+- **Node.js** 20+ (ES2022 target)
 - **npm**, **yarn**, or **pnpm**
 
 ## Installation
@@ -212,7 +212,7 @@ See [When Stop Orders Run](#when-stop-orders-run) for how they are triggered.
 
 ## Order Sizes
 
-Pass sizes as **integers in the smallest unit** of the base currency, for example satoshi instead of BTC. Prices may stay decimal.
+Sizes must be **positive integers in the smallest unit** of the base currency, for example satoshi instead of BTC. Prices may be decimal.
 
 ```ts
 import { OrderBook, Side } from 'nodejs-order-book'
@@ -230,9 +230,9 @@ console.log(result.quantityLeft) // 0
 console.log(ob.depth()) // [ [], [] ]
 ```
 
-Every size, and the total size of a price level, must not exceed `Number.MAX_SAFE_INTEGER` (2^53 - 1).
+A size can be at most `Number.MAX_SAFE_INTEGER` (2^53 - 1), and so should the total size of a price level, which is not checked.
 
-Decimal sizes are still accepted, but floating point arithmetic makes them unreliable: a tiny leftover ("dust") can stay on the book, and a `FOK` order can be rejected although the liquidity is there. For example `0.7 + 0.1` is `0.7999999999999999`, so a `FOK` order for `0.8` against those two sizes is rejected. v11 will require integer sizes.
+Any other size is rejected: `limit`, `stopLimit` and `oco` return `INVALID_QUANTITY`, `market` and `stopMarket` return `INSUFFICIENT_QUANTITY`, and `modify` returns `INVALID_PRICE_OR_QUANTITY`. The reason is that floating point arithmetic makes decimal sizes unreliable: `0.7 + 0.1` is `0.7999999999999999`, so a `FOK` order for `0.8` would be rejected although the liquidity is there.
 
 ## Order IDs
 
@@ -1023,7 +1023,7 @@ const ob = new OrderBook({
 
 ### Journal Logs
 
-The `journal` option accepts an array of journal logs (obtained by setting `enableJournaling` to `true`). When provided, the order book replays all operations, restoring its state to match the last log. Replay a journal with the same matching rules that wrote it, see [Upgrading](#upgrading).
+The `journal` option accepts an array of journal logs (obtained by setting `enableJournaling` to `true`). When provided, the order book replays all operations, restoring its state to match the last log. Replay a journal with the same matching rules that wrote it, see [Upgrading to v11](#upgrading-to-v11).
 
 ```ts
 const logs = await getLogs()
@@ -1044,13 +1044,40 @@ const order = ob.limit({ side: "sell", id: "uniqueID", size: 55, price: 100 })
 if (order.log) await saveLog(order.log)
 ```
 
-## Upgrading
+## Upgrading to v11
 
-Matching rules changed compared with v10.2.2 and earlier: stop orders run [after the submitted order](#when-stop-orders-run), and some operations that were accepted are now rejected, for example a stop limit with `postOnly`, an unknown `stpMode`, or a duplicate or missing ID. An old journal can therefore replay to a different book. Do not replay it with the new version:
+v11 needs Node.js 20 or later and accepts only [integer sizes](#order-sizes). The matching rules changed too: stop orders run [after the submitted order](#when-stop-orders-run), and some operations that were accepted are now rejected, for example a stop limit with `postOnly`, an unknown `stpMode`, or a duplicate or missing ID. A journal written by an older version can therefore replay to a different book. Do not replay it with v11:
 
 1. With the old version, take a [snapshot](#snapshot) with `ob.snapshot()` and save it.
-2. Start the new version from that snapshot, with an empty journal.
-3. Look for leftover OCO stops. Old versions could leave the stop of an OCO pending after its limit order was gone. These stops are restored and can still trigger. In the snapshot's `stopBook`, find the orders with `isOCO: true` that have no limit order with the same ID in `bids` or `asks`, and cancel the ones you don't want with `ob.cancel(id)`.
+2. If your sizes are decimal, convert every order in the snapshot to integer units:
+
+   ```ts
+   const UNIT = 100_000_000 // 1 BTC in satoshi
+   const toUnits = (n: number) => Math.round(n * UNIT)
+
+   const { bids, asks, stopBook } = snapshot
+   for (const { orders } of [...bids, ...asks]) {
+     for (const order of orders) {
+       order.size = toUnits(order.size)
+       order.origSize = toUnits(order.origSize)
+       order.makerQty = toUnits(order.makerQty)
+       order.takerQty = toUnits(order.takerQty)
+     }
+   }
+   for (const { orders } of [...stopBook.bids, ...stopBook.asks]) {
+     for (const order of orders) order.size = toUnits(order.size)
+   }
+   ```
+
+   An order smaller than half a unit becomes `0`: remove it from the snapshot.
+3. Start v11 from that snapshot, with an empty journal.
+
+What v11 does with a snapshot taken by an older version:
+
+- It throws `INVALID_QUANTITY` if a size is not a positive integer, and `ORDER_ALREDY_EXISTS` if two resting orders have the same ID.
+- It drops the stop of an [OCO](#oco) whose limit order has already traded or is gone. Older versions could leave such a stop pending, and it could still trigger. The other OCO stops take the size of their limit order.
+- It keeps a stop order that has the same ID as a resting order, which older versions allowed. If the stop is triggered while that order is still on the book, it does not run, and its entry in [`stopResults`](#results-of-triggered-stops) has the error `ORDER_ALREDY_EXISTS`.
+- One case can't be recognized: a plain limit order that reused the ID of a leftover OCO stop on the same side is treated as an OCO.
 
 Other changes that existing code can notice:
 

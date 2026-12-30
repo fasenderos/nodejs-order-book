@@ -47,6 +47,9 @@ const isUnknownStpMode = (mode?: SelfTradePreventionMode): boolean =>
 // Rejects non-numbers, NaN and ±Infinity along with values <= 0
 const isPositiveFinite = (n: unknown): n is number =>
 	Number.isFinite(n) && (n as number) > 0;
+// Sizes are integers, so that adding and subtracting them is always exact
+const isValidSize = (n: unknown): n is number =>
+	Number.isSafeInteger(n) && (n as number) > 0;
 const isOCOStop = (stop: IStopOrder): boolean =>
 	"isOCO" in stop && stop.isOCO === true;
 
@@ -268,7 +271,7 @@ export class OrderBook {
 		if (orderUpdate?.price !== undefined || orderUpdate?.size !== undefined) {
 			const newPrice = orderUpdate.price ?? order.price;
 			const newSize = orderUpdate.size ?? order.size;
-			if (isPositiveFinite(newPrice) && isPositiveFinite(newSize)) {
+			if (isPositiveFinite(newPrice) && isValidSize(newSize)) {
 				const response = this.getProcessOrderResponse(newSize);
 				// The only way to be rejected here, so check before removing the order
 				if (order.postOnly && this.crosses(order.side, newPrice)) {
@@ -632,6 +635,10 @@ export class OrderBook {
 			...(snapshot.stopBook?.bids ?? []),
 			...(snapshot.stopBook?.asks ?? []),
 		].flatMap((level) => level.orders);
+		if (![...limits, ...stops].every(({ size }) => isValidSize(size))) {
+			throw CustomError(ERROR.INVALID_QUANTITY);
+		}
+
 		const limitById = new Map(limits.map((order) => [order.id, order]));
 		if (limitById.size < limits.length) {
 			throw CustomError(ERROR.ORDER_ALREDY_EXISTS);
@@ -1002,6 +1009,13 @@ export class OrderBook {
 
 	private readonly replayJournal = (journal: JournalLog[]): void => {
 		for (const log of journal) {
+			// Skipping what an older version accepted would give a different book
+			const sized = (log.op === "u" ? log.o?.orderUpdate : log.o) as
+				| { size?: number }
+				| undefined;
+			if (sized?.size != null && !isValidSize(sized.size)) {
+				throw CustomError(ERROR.INVALID_JOURNAL_LOG);
+			}
 			switch (log.op) {
 				case "m": {
 					const { side, size } = log.o;
@@ -1342,7 +1356,7 @@ export class OrderBook {
 			return response;
 		}
 
-		if (!isPositiveFinite(order.size)) {
+		if (!isValidSize(order.size)) {
 			response.err = CustomError(ERROR.INSUFFICIENT_QUANTITY);
 			return response;
 		}
@@ -1374,7 +1388,7 @@ export class OrderBook {
 			return response;
 		}
 
-		if (!isPositiveFinite(options.size)) {
+		if (!isValidSize(options.size)) {
 			response.err = CustomError(ERROR.INVALID_QUANTITY);
 			return response;
 		}
