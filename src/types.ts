@@ -385,7 +385,8 @@ export type CreateOrderOptions =
  * Represents a cancel order operation.
  */
 export interface ICancelOrder {
-	order: ILimitOrder;
+	/** The removed limit order, absent when a pending stop order is cancelled */
+	order?: ILimitOrder;
 	stopOrder?: IStopOrder;
 	/** Optional log related to the order cancellation. */
 	log?: CancelOrderJournalLog;

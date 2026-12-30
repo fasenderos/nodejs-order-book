@@ -349,7 +349,8 @@ export class OrderBook {
 	 * Remove an existing order with given ID from the order book
 	 *
 	 * @param orderID - The ID of the order to be removed
-	 * @returns The removed order if exists or `undefined`
+	 * @returns The removed order if exists or `undefined`. A pending stop order is
+	 * returned in `stopOrder`, with no `order`
 	 */
 	public cancel = (orderID: string): ICancelOrder | undefined => {
 		return this._cancelOrder(orderID);
@@ -684,17 +685,23 @@ export class OrderBook {
 		internalDeletion = false,
 	): ICancelOrder | undefined => {
 		const order = this.orders[orderID];
-		if (order === undefined) return;
-		delete this.orders[orderID];
-		const side = order.side === Side.BUY ? this.bids : this.asks;
-		const response: ICancelOrder = {
-			order: side.remove(order)?.toObject(),
-		};
+		const response: ICancelOrder = {};
+		if (order !== undefined) {
+			delete this.orders[orderID];
+			const side = order.side === Side.BUY ? this.bids : this.asks;
+			response.order = side.remove(order)?.toObject();
 
-		// Delete OCO Order only when the delete request comes from user
-		if (!internalDeletion && order.ocoStopPrice !== undefined) {
+			// Delete OCO Order only when the delete request comes from user
+			if (!internalDeletion && order.ocoStopPrice !== undefined) {
+				response.stopOrder = this.stopBook
+					.remove(order.side, orderID, order.ocoStopPrice)
+					?.toObject();
+			}
+		} else {
+			const stop = this.stopBook.get(orderID);
+			if (stop === undefined) return;
 			response.stopOrder = this.stopBook
-				.remove(order.side, orderID, order.ocoStopPrice)
+				.remove(stop.side, orderID, stop.stopPrice)
 				?.toObject();
 		}
 

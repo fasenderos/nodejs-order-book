@@ -952,7 +952,7 @@ void test("test oco order", () => {
 
 	// Removing the limit order should remove also the stop limit
 	const response = ob.cancel("oco-sell-2");
-	assert.equal(response?.order.id, "oco-sell-2");
+	assert.equal(response?.order?.id, "oco-sell-2");
 	assert.equal(response?.stopOrder?.id, "oco-sell-2");
 
 	// Recreate the same OCO with the createOrder method
