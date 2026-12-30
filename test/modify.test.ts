@@ -47,6 +47,31 @@ void test("a rejected post-only modify changes nothing", () => {
 	);
 });
 
+void test("a rejected post-only modify of a sell order changes nothing", () => {
+	const ob = bookAt(100, { enableJournaling: true });
+	for (const id of ["P", "Q"]) {
+		ob.limit({ id, side: SELL, size: 1, price: 110, postOnly: true });
+	}
+	bid(ob, "b", 100);
+	const before = ob.order("P");
+	const { err, quantityLeft, done, log } = ob.modify("P", {
+		price: 100,
+		size: 3,
+	});
+	assert.equal(
+		(err as { code?: number } | null)?.code,
+		ErrorCodes[ERROR.LIMIT_ORDER_POST_ONLY],
+	);
+	assert.equal(quantityLeft, 3);
+	assert.deepEqual(done, []);
+	assert.equal(log, undefined);
+	assert.deepEqual(ob.order("P"), before);
+	assert.deepEqual(
+		ob.snapshot().asks[0].orders.map((o) => o.id),
+		["P", "Q"],
+	);
+});
+
 void test("a post-only modify that does not cross works", () => {
 	const ob = bookAt();
 	bid(ob, "P", 90, true);

@@ -67,6 +67,14 @@ void test("a stop does not trigger in the wrong direction", () => {
 	assert.deepEqual(stopIds(ob), ["s"]);
 });
 
+void test("a buy stop does not trigger in the wrong direction", () => {
+	const ob = bookAt();
+	stopMarket(ob, { id: "s", side: BUY, size: 1, stopPrice: 110 });
+	bid(ob, "b", 1, 90);
+	assert.deepEqual(ob.market({ side: SELL, size: 1 }).activated, []);
+	assert.deepEqual(stopIds(ob), ["s"]);
+});
+
 void test("every traded price counts, not only the last one", () => {
 	const ob = bookAt();
 	stopMarket(ob, { id: "s", side: SELL, size: 1, stopPrice: 95 });

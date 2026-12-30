@@ -34,10 +34,8 @@ import {
 } from "./types";
 
 // What differs between the logs of one operation and another
-type LogEntry = JournalLog extends infer L
-	? L extends JournalLog
-		? Pick<L, "op" | "o">
-		: never
+type LogEntry<L = JournalLog> = L extends JournalLog
+	? Pick<L, "op" | "o">
 	: never;
 
 const validTimeInForce = Object.values(TimeInForce);
