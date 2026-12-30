@@ -622,22 +622,7 @@ export class OrderBook {
 	private readonly restoreSnapshot = (snapshot: Snapshot): void => {
 		this._lastOp = snapshot.lastOp;
 		this._marketPrice = snapshot.marketPrice ?? 0;
-		for (const level of snapshot.bids) {
-			for (const order of level.orders) {
-				const newOrder = OrderFactory.createOrder(order);
-				this.orders[newOrder.id] = newOrder;
-				this.bids.append(newOrder);
-			}
-		}
-
-		for (const level of snapshot.asks) {
-			for (const order of level.orders) {
-				const newOrder = OrderFactory.createOrder(order);
-				this.orders[newOrder.id] = newOrder;
-				this.asks.append(newOrder);
-			}
-		}
-
+		// Before the limit orders, which are linked to their stops
 		if (snapshot.stopBook?.bids?.length > 0) {
 			for (const level of snapshot.stopBook.bids) {
 				for (const order of level.orders) {
@@ -659,6 +644,38 @@ export class OrderBook {
 				}
 			}
 		}
+
+		for (const level of snapshot.bids) {
+			for (const order of level.orders) {
+				const newOrder = this.restoreLimitOrder(order);
+				this.orders[newOrder.id] = newOrder;
+				this.bids.append(newOrder);
+			}
+		}
+
+		for (const level of snapshot.asks) {
+			for (const order of level.orders) {
+				const newOrder = this.restoreLimitOrder(order);
+				this.orders[newOrder.id] = newOrder;
+				this.asks.append(newOrder);
+			}
+		}
+	};
+
+	/**
+	 * Old versions could save an OCO limit order without `ocoStopPrice`, or with one
+	 * that matches no stop, so it's always taken from the stop book.
+	 */
+	private readonly restoreLimitOrder = (order: ILimitOrder): LimitOrder => {
+		const stop = this.stopBook.get(order.id);
+		const isLinked =
+			stop?.type === OrderType.STOP_LIMIT &&
+			stop.isOCO &&
+			stop.side === order.side;
+		return OrderFactory.createOrder({
+			...order,
+			ocoStopPrice: isLinked ? stop.stopPrice : undefined,
+		});
 	};
 
 	/**
