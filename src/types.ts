@@ -226,7 +226,7 @@ export interface IProcessOrder {
 	done: IOrder[];
 	/** Array of activated (stop limit or stop market) orders */
 	activated: IStopOrder[];
-	/** The partially processed order, if any. */
+	/** The submitted order's own partially processed order if it has one, otherwise the last triggered stop's. */
 	partial: ILimitOrder | null;
 	/** The quantity that has been processed in the partial order. */
 	partialQuantityProcessed: number;
