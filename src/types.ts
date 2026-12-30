@@ -198,6 +198,27 @@ export type IStopOrder = IStopLimitOrder | IStopMarketOrder;
 export type IOrder = ILimitOrder | IStopOrder;
 
 /**
+ * Represents the result of a triggered stop order. Every field means what it
+ * would mean in the response of a stand-alone order.
+ */
+export interface IStopResult {
+	/** The stop order, as listed in `activated`. */
+	order: IStopOrder;
+	/** Array of orders fully processed by the stop order. */
+	done: IOrder[];
+	/** The partially processed order, if any. */
+	partial: ILimitOrder | null;
+	/** The quantity that has been processed in the partial order. */
+	partialQuantityProcessed: number;
+	/** The quantity of the stop order that has not been processed. */
+	quantityLeft: number;
+	/** The error encountered while running the stop order, if any. */
+	err: OrderBookError | null;
+	/** Orders expired due to Self-Trade Prevention (STP). */
+	stpExpired?: IOrder[];
+}
+
+/**
  * Represents the result of processing an order.
  */
 export interface IProcessOrder {
@@ -217,6 +238,8 @@ export interface IProcessOrder {
 	log?: JournalLog;
 	/** Orders expired due to Self-Trade Prevention (STP). */
 	stpExpired?: IOrder[];
+	/** The result of each activated stop order, in execution order. Only present when at least one was activated. */
+	stopResults?: IStopResult[];
 }
 
 export interface ConditionOrderOptions {

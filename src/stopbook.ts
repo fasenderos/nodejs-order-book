@@ -24,11 +24,6 @@ export class StopBook {
 		return this.orders[id];
 	};
 
-	// For orders already taken off their queue
-	forget = (id: string): void => {
-		delete this.orders[id];
-	};
-
 	remove = (
 		side: Side,
 		id: string,
@@ -36,7 +31,7 @@ export class StopBook {
 	): StopOrder | undefined => {
 		const stopSide = side === Side.BUY ? this.bids : this.asks;
 		const order = stopSide.remove(id, stopPrice);
-		if (order !== undefined) this.forget(id);
+		if (order !== undefined) delete this.orders[id];
 		return order;
 	};
 
@@ -52,6 +47,26 @@ export class StopBook {
 	): StopQueue[] => {
 		const stopSide = side === Side.BUY ? this.bids : this.asks;
 		return stopSide.between(priceBefore, marketPrice);
+	};
+
+	/**
+	 * Remove and return the stop orders of one side that are triggered by trades
+	 * between `low` and `high`, furthest stop price first, then by time
+	 */
+	takeTriggered = (side: Side, low: number, high: number): StopOrder[] => {
+		const queues =
+			side === Side.BUY
+				? this.getConditionalOrders(side, 0, high)
+				: this.getConditionalOrders(side, low, Number.POSITIVE_INFINITY);
+		const triggered: StopOrder[] = [];
+		for (const queue of queues) {
+			for (const order of queue.toArray()) {
+				delete this.orders[order.id];
+				triggered.push(order);
+			}
+			this.removePriceLevel(side, queue.price);
+		}
+		return triggered;
 	};
 
 	/**

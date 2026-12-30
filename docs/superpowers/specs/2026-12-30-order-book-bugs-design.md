@@ -116,9 +116,9 @@ stopResults?: Array<{
 - `activated`, `stpExpired`: all of them, as today.
 - `partial` and `partialQuantityProcessed`: the submitted order's own when it has one. Otherwise they come from the last stop that either has a partial or rests in the book without having traded; the latter is reported with `partialQuantityProcessed: 0`, as today. An untraded IOC stop is no longer reported, because it is not in the book.
 
-  Behaviour change: in v10 a stop always replaced the submitted order's partial, which hid that trade. Two assertions in "test stop_limit order" (`stop-limit-buy-1`, `stop-limit-sell-1`) expect the replacement, so they encode bug 15 and will be updated to read the stop from `stopResults`. "test oco order" keeps passing unchanged.
+  Behaviour change: in v10 a stop always replaced the submitted order's partial, which hid that trade. Three assertions expect the replacement, so they encode bug 15 and will be updated: two in "test stop_limit order" (`stop-limit-buy-1`, `stop-limit-sell-1`), which will read the stop from `stopResults`, and the `partial` of the triggering buy in "test stop_market order", which is `sell-120` instead of `null`. "test oco order" keeps passing unchanged.
 
-Top-level fields describe the moment the submitted order finished. A maker shown in `partial` may be consumed further by a stop; the stop's entry shows that.
+Top-level fields describe the moment the submitted order finished. A maker shown in `partial` may be consumed further by a stop; the stop's entry shows that. A maker that the submitted order consumed partly and a stop then consumed fully appears both in `partial` and in `done`.
 
 ### OCO
 

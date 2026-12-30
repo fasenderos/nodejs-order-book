@@ -42,12 +42,12 @@ void test("duplicate stop IDs are rejected", () => {
 		assert.deepEqual(stopIds(ob), ["a"]);
 	}
 
-	const { status, stdout } = isolated(`const ob = bookAt();
+	const { status, stdout, stderr } = isolated(`const ob = bookAt();
 const stop = { id: "a", side: "buy", size: 1, stopPrice: 110 };
 ob.stopMarket(stop);
 ob.stopMarket(stop);
 ${TRIGGER}`);
-	assert.equal(status, 0);
+	assert.equal(status, 0, stderr);
 	assert.equal(stdout, "1");
 });
 
@@ -102,10 +102,10 @@ void test("built-in property names are ordinary IDs", () => {
 });
 
 void test("a __proto__ stop triggers", () => {
-	const { status, stdout } = isolated(`const ob = bookAt();
+	const { status, stdout, stderr } = isolated(`const ob = bookAt();
 ob.stopMarket({ id: "__proto__", side: "buy", size: 1, stopPrice: 110 });
 ${TRIGGER}`);
-	assert.equal(status, 0);
+	assert.equal(status, 0, stderr);
 	assert.equal(stdout, "1");
 });
 
@@ -128,14 +128,14 @@ void test("a restored snapshot protects stop IDs", () => {
 });
 
 void test("a snapshot with duplicate stop IDs does not hang", () => {
-	const { status, stdout } = isolated(`const source = bookAt();
+	const { status, stdout, stderr } = isolated(`const source = bookAt();
 source.stopMarket({ id: "a", side: "buy", size: 1, stopPrice: 110 });
 const snapshot = JSON.parse(JSON.stringify(source.snapshot()));
 const { orders } = snapshot.stopBook.bids[0];
 orders.push({ ...orders[0] });
 const ob = new OrderBook({ snapshot });
 ${TRIGGER}`);
-	assert.equal(status, 0);
+	assert.equal(status, 0, stderr);
 	assert.equal(stdout, "2");
 });
 

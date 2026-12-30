@@ -15,6 +15,7 @@ import {
 	type ILimitOrder,
 	type IOrder,
 	type IProcessOrder,
+	type IStopResult,
 	type JournalLog,
 	type LimitOrderOptions,
 	type MarketOrderOptions,
@@ -45,6 +46,9 @@ export class OrderBook {
 	private orders: { [key: string]: LimitOrder } = Object.create(null);
 	private _lastOp = 0;
 	private _marketPrice = 0;
+	// Lowest and highest price traded since stop orders were last checked
+	private lowestTrade = Number.POSITIVE_INFINITY;
+	private highestTrade = Number.NEGATIVE_INFINITY;
 	private readonly bids: OrderSide;
 	private readonly asks: OrderSide;
 	private readonly enableJournaling: boolean;
@@ -139,6 +143,7 @@ export class OrderBook {
 	 */
 	public market(options: MarketOrderOptions): IProcessOrder {
 		const response = this._market(options);
+		this.settleStops(options.side, response);
 		if (this.enableJournaling && response.err === null) {
 			response.log = {
 				opId: ++this._lastOp,
@@ -186,6 +191,7 @@ export class OrderBook {
 	 */
 	public limit(options: LimitOrderOptions): IProcessOrder {
 		const response = this._limit(options);
+		this.settleStops(options.side, response);
 		if (this.enableJournaling && response.err === null) {
 			response.log = {
 				opId: ++this._lastOp,
@@ -247,6 +253,7 @@ export class OrderBook {
 	 */
 	public oco = (options: OCOOrderOptions): IProcessOrder => {
 		const response = this._oco(options);
+		this.settleStops(options.side, response);
 		if (this.enableJournaling && response.err === null) {
 			response.log = {
 				opId: ++this._lastOp,
@@ -301,6 +308,7 @@ export class OrderBook {
 					"",
 					SelfTradePreventionMode.NONE,
 				);
+				this.settleStops(order.side, response);
 				if (this.enableJournaling) {
 					response.log = {
 						opId: ++this._lastOp,
@@ -444,7 +452,7 @@ export class OrderBook {
 			iter = this.bids.maxPriceQueue;
 			sideToProcess = this.bids;
 		}
-		const priceBefore = this._marketPrice;
+		this.resetTradeRange();
 		while (
 			quantityToTrade > 0 &&
 			sideToProcess.len() > 0 &&
@@ -480,11 +488,6 @@ export class OrderBook {
 			}
 		}
 		response.quantityLeft = quantityToTrade;
-
-		if (response.err === null) {
-			this.executeConditionalOrder(options.side, priceBefore, response);
-		}
-
 		return response;
 	};
 
@@ -740,7 +743,7 @@ export class OrderBook {
 			}
 		}
 		let bestPrice = iter();
-		const priceBefore = this._marketPrice;
+		this.resetTradeRange();
 		while (
 			quantityToTrade > 0 &&
 			sideToProcess.len() > 0 &&
@@ -786,8 +789,6 @@ export class OrderBook {
 		if (response.err !== null) {
 			return;
 		}
-
-		this.executeConditionalOrder(side, priceBefore, response);
 
 		let order: LimitOrder;
 		const takerQty = size - quantityToTrade;
@@ -853,67 +854,108 @@ export class OrderBook {
 		return order;
 	};
 
-	private readonly executeConditionalOrder = (
+	private readonly resetTradeRange = (): void => {
+		this.lowestTrade = Number.POSITIVE_INFINITY;
+		this.highestTrade = Number.NEGATIVE_INFINITY;
+	};
+
+	/**
+	 * Move the stop orders triggered by the last trades from the stop book to the
+	 * end of `queue`, starting from the given side
+	 */
+	private readonly collectTriggeredStops = (
 		side: Side,
-		priceBefore: number,
+		queue: StopOrder[],
+	): void => {
+		const { lowestTrade, highestTrade } = this;
+		if (lowestTrade > highestTrade) return; // No trades
+		this.resetTradeRange();
+		const otherSide = side === Side.BUY ? Side.SELL : Side.BUY;
+		for (const stopSide of [side, otherSide]) {
+			for (const stopOrder of this.stopBook.takeTriggered(
+				stopSide,
+				lowestTrade,
+				highestTrade,
+			)) {
+				// Cancel the limit leg now, or a stop that runs earlier could fill it
+				if (stopOrder.type === OrderType.STOP_LIMIT && stopOrder.isOCO) {
+					this._cancelOrder(stopOrder.id, true);
+				}
+				queue.push(stopOrder);
+			}
+		}
+	};
+
+	private readonly executeStop = (stopOrder: StopOrder): IProcessOrder => {
+		const { id, side, size, accountId, stpMode } = stopOrder;
+		const response = this.getProcessOrderResponse(size);
+		if (stopOrder.type === OrderType.STOP_MARKET) {
+			return this._market({ id, side, size, accountId, stpMode }, response);
+		}
+		const { price, timeInForce } = stopOrder;
+		return this._limit(
+			{ id, side, size, price, timeInForce, accountId, stpMode },
+			response,
+		);
+	};
+
+	/**
+	 * Run the stop orders triggered by the submitted order, and those that they
+	 * trigger in turn, then merge their results into the response. Call it once
+	 * per operation, when the submitted order is concluded.
+	 */
+	private readonly settleStops = (
+		side: Side,
 		response: IProcessOrder,
 	): void => {
-		const pendingOrders = this.stopBook.getConditionalOrders(
-			side,
-			priceBefore,
-			this._marketPrice,
-		);
-		if (pendingOrders.length > 0) {
-			// The stop orders write to the same response, but quantityLeft belongs to
-			// the order that triggered them
-			const { quantityLeft } = response;
-			const toBeExecuted: StopOrder[] = [];
-			// Before get all orders to be executed and clean up the stop queue
-			// in order to avoid that an executed limit/market order run against
-			// the same stop order queue
-			pendingOrders.forEach((queue) => {
-				while (queue.len() > 0) {
-					const headOrder = queue.removeFromHead();
-					if (headOrder !== undefined) {
-						this.stopBook.forget(headOrder.id);
-						toBeExecuted.push(headOrder);
-					}
-				}
-				// Queue is empty now so remove the priceLevel
-				this.stopBook.removePriceLevel(side, queue.price);
+		const queue: StopOrder[] = [];
+		this.collectTriggeredStops(side, queue);
+		if (queue.length === 0) return;
+
+		const hasOwnPartial = response.partial !== null;
+		const stopResults: IStopResult[] = [];
+		response.stopResults = stopResults;
+		// The queue grows while it is iterated. Results are pushed one by one:
+		// concat would be quadratic, and spreading a long array overflows the stack
+		for (const stopOrder of queue) {
+			const {
+				done,
+				partial,
+				partialQuantityProcessed,
+				quantityLeft,
+				err,
+				stpExpired,
+			} = this.executeStop(stopOrder);
+			const order = stopOrder.toObject();
+			response.activated.push(order);
+			stopResults.push({
+				order,
+				done,
+				partial,
+				partialQuantityProcessed,
+				quantityLeft,
+				err,
+				...(stpExpired !== undefined ? { stpExpired } : {}),
 			});
-			toBeExecuted.forEach((stopOrder) => {
-				if (stopOrder.type === OrderType.STOP_MARKET) {
-					this._market(
-						{
-							id: stopOrder.id,
-							side: stopOrder.side,
-							size: stopOrder.size,
-							accountId: stopOrder.accountId,
-							stpMode: stopOrder.stpMode,
-						},
-						response,
-					);
-				} else {
-					if (stopOrder.isOCO) {
-						this._cancelOrder(stopOrder.id, true);
-					}
-					this._limit(
-						{
-							id: stopOrder.id,
-							side: stopOrder.side,
-							size: stopOrder.size,
-							price: stopOrder.price,
-							timeInForce: stopOrder.timeInForce,
-							accountId: stopOrder.accountId,
-							stpMode: stopOrder.stpMode,
-						},
-						response,
-					);
+			for (const doneOrder of done) response.done.push(doneOrder);
+			if (stpExpired !== undefined) {
+				response.stpExpired ??= [];
+				for (const expired of stpExpired) response.stpExpired.push(expired);
+			}
+			if (!hasOwnPartial) {
+				const restsUntraded =
+					stopOrder.type === OrderType.STOP_LIMIT &&
+					err === null &&
+					quantityLeft === stopOrder.size;
+				// An untraded IOC stop is not in the book, so there is nothing to report
+				const reported =
+					partial ?? (restsUntraded ? this.order(stopOrder.id) : undefined);
+				if (reported !== undefined) {
+					response.partial = reported;
+					response.partialQuantityProcessed = partialQuantityProcessed;
 				}
-				response.activated.push(stopOrder.toObject());
-			});
-			response.quantityLeft = quantityLeft;
+			}
+			this.collectTriggeredStops(stopOrder.side, queue);
 		}
 	};
 
@@ -1119,6 +1161,8 @@ export class OrderBook {
 						);
 					}
 					this._marketPrice = headOrder.price;
+					this.lowestTrade = Math.min(this.lowestTrade, headOrder.price);
+					this.highestTrade = Math.max(this.highestTrade, headOrder.price);
 				}
 			}
 		}

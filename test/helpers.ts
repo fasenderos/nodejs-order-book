@@ -23,14 +23,15 @@ export const stopIds = (ob: OrderBook): string[] => {
  */
 export const isolated = (
 	body: string,
-): { status: number | null; stdout: string } => {
+): { status: number | null; stdout: string; stderr: string } => {
 	const script = `const { OrderBook } = require("./src/orderbook");
 const { bookAt } = require("./test/helpers");
 ${body}`;
-	const { status, stdout } = spawnSync(
+	const { status, stdout, stderr } = spawnSync(
 		process.execPath,
 		["--import=tsx", "-e", script],
 		{ cwd: resolve(__dirname, ".."), encoding: "utf8", timeout: 5000 },
 	);
-	return { status, stdout };
+	// Never empty, so that it can be used as an assertion message
+	return { status, stdout, stderr: stderr || `Exit status: ${status}` };
 };
