@@ -295,6 +295,11 @@ export class OrderBook {
 			const newSize = orderUpdate.size ?? order.size;
 			if (isPositiveFinite(newPrice) && isPositiveFinite(newSize)) {
 				const response = this.getProcessOrderResponse(newSize);
+				// The only way to be rejected here, so check before removing the order
+				if (order.postOnly && this.crosses(order.side, newPrice)) {
+					response.err = CustomError(ERROR.LIMIT_ORDER_POST_ONLY);
+					return response;
+				}
 				this._cancelOrder(order.id, true);
 				this.createLimitOrder(
 					response,
@@ -304,10 +309,19 @@ export class OrderBook {
 					newPrice,
 					order.postOnly,
 					TimeInForce.GTC,
-					undefined,
-					"",
+					order.ocoStopPrice,
+					order.accountId,
 					SelfTradePreventionMode.NONE,
 				);
+				// The stop leg must be up to date before stops are triggered
+				const stop = this.stopBook.get(order.id);
+				if (order.ocoStopPrice !== undefined && stop !== undefined) {
+					if (this.orders[order.id]?.ocoStopPrice !== undefined) {
+						stop.size = newSize;
+					} else {
+						this.removeLinkedStop(order);
+					}
+				}
 				this.settleStops(order.side, response);
 				if (this.enableJournaling) {
 					response.log = {
@@ -591,7 +605,6 @@ export class OrderBook {
 				response,
 				options.stopPrice,
 			);
-			/* node:coverage ignore next - Already validated with limit test */
 			if (response.err !== null) return response;
 
 			// The stop exists only if the limit leg rests without having traded
@@ -1173,6 +1186,16 @@ export class OrderBook {
 			}
 		}
 		return response;
+	};
+
+	/** Tells whether a limit order at `price` would match at once */
+	private readonly crosses = (side: Side, price: number): boolean => {
+		const best =
+			side === Side.BUY ? this.asks.minPriceQueue() : this.bids.maxPriceQueue();
+		if (best === undefined) return false;
+		return side === Side.BUY
+			? this.greaterThanOrEqual(price, best.price())
+			: this.lowerThanOrEqual(price, best.price());
 	};
 
 	/** Remove the pending stop leg of an OCO limit order, if it has one */

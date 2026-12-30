@@ -160,5 +160,6 @@ void test("an untouched OCO still works", () => {
 	assert.deepEqual(stopIds(ob), ["o"]);
 	ob.market({ side: SELL, size: 1 });
 	assert.equal(ob.order("o")?.size, 1);
+	assert.equal(ob.order("o")?.ocoStopPrice, undefined);
 	assert.deepEqual(stopIds(ob), []);
 });
