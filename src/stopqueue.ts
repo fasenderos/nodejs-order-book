@@ -22,19 +22,6 @@ export class StopQueue {
 		return this._orders.length;
 	};
 
-	// remove order from head of queue
-	removeFromHead = (): StopOrder | undefined => {
-		// Not remove(id): the queue must shrink even if the map points elsewhere,
-		// as it does when an old snapshot holds duplicate IDs
-		const order = this._orders.shift();
-		if (order === undefined) return;
-		delete this._ordersMap[order.id];
-		for (const orderId in this._ordersMap) {
-			this._ordersMap[orderId] -= 1;
-		}
-		return order;
-	};
-
 	// adds order to tail of the queue
 	append = (order: StopOrder): StopOrder => {
 		this._orders.push(order);
