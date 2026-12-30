@@ -1,5 +1,58 @@
 # Changelog
 
+## [11.0.0](https://github.com/fasenderos/nodejs-order-book/compare/v10.2.3...v11.0.0) (2026-12-30)
+
+### ⚠ BREAKING CHANGES
+
+* Node.js 20 or later is required.
+* sizes must be positive safe integers, in the smallest unit of
+  the base currency.
+* stop orders run after the submitted order, partial belongs to
+  the submitted order, and order IDs are required and unique. Do not replay a
+  journal written by an older version. See "Upgrading to v11" in the README.
+
+### Features
+
+* cancel pending stop orders by ID ([0fb3928](https://github.com/fasenderos/nodejs-order-book/commit/0fb392836c3f3440ab21cb2190b77123186f8f03))
+* require integer sizes and Node.js 20 ([931b9ec](https://github.com/fasenderos/nodejs-order-book/commit/931b9ecaad704cfcb6200332114bab647856167a))
+
+### Bug Fixes
+
+* handle leftover OCO stops and reused IDs in old snapshots ([aa6605e](https://github.com/fasenderos/nodejs-order-book/commit/aa6605e2c4915051fb392cb2e917efd2bb80d853))
+* journal every change to the book and restore lastOp on replay ([854d641](https://github.com/fasenderos/nodejs-order-book/commit/854d641af11b7345f0dde08e2dc1a8c7b611dc65))
+* keep OCO legs consistent on entry, expiry and STP ([cb96b61](https://github.com/fasenderos/nodejs-order-book/commit/cb96b61f65a76b19658174540f3f35bc11d11a57))
+* make modify atomic and keep accountId and the OCO link ([f971f71](https://github.com/fasenderos/nodejs-order-book/commit/f971f712f0080f8ba1349edfd9b12f2c8e449b64))
+* rebuild the OCO link when restoring a snapshot ([a53d541](https://github.com/fasenderos/nodejs-order-book/commit/a53d541c3af6889c5d8b36588b752dde33db0aac))
+* reject snapshots with two stops with the same ID ([ec807c5](https://github.com/fasenderos/nodejs-order-book/commit/ec807c580877545baac21013f4497780459969bd))
+* require unique order IDs across resting and stop orders ([2e84701](https://github.com/fasenderos/nodejs-order-book/commit/2e84701e6f53985c298acfb03e1400ac84556c28))
+* run triggered stops after the order and report each result ([b5d6192](https://github.com/fasenderos/nodejs-order-book/commit/b5d6192be5aeb7173046bdcdb21a5e3451559e6f))
+* validate stpMode, stop-limit postOnly and OCO stop leg options ([ff8a3b5](https://github.com/fasenderos/nodejs-order-book/commit/ff8a3b5403196a716b79f5345e60c83b6ce7eae3))
+
+### Documentation
+
+* add design for order book bug fixes ([7e2f49e](https://github.com/fasenderos/nodejs-order-book/commit/7e2f49ebf5a214170039ef408f3f3f9bb81923f9))
+* add implementation plan for order book bug fixes ([1f76ccb](https://github.com/fasenderos/nodejs-order-book/commit/1f76ccb4088461255abd14472e48bcd0a00e1a42))
+* correct the upgrade and stop order notes ([dd58ff9](https://github.com/fasenderos/nodejs-order-book/commit/dd58ff926ea73c0e4c6477fe0345fbff15174ee6))
+* document integer sizes, stop results and upgrade steps ([88a6830](https://github.com/fasenderos/nodejs-order-book/commit/88a6830e6d03db1e614b3606b4c8da84f2573466))
+* explain which duplicate stops a restored snapshot keeps ([0c8baf2](https://github.com/fasenderos/nodejs-order-book/commit/0c8baf2cfd54413570a594f8b58c6ccf4c554490))
+* remove the design and implementation plan ([b9d1ecf](https://github.com/fasenderos/nodejs-order-book/commit/b9d1ecf83baa5ba1fc5a52cdc6512f84ed608f04))
+
+### Refactoring
+
+* remove the unused StopQueue.removeFromHead ([7913e84](https://github.com/fasenderos/nodejs-order-book/commit/7913e84ce4718f6441ff17e8c9dca5226eaed537))
+
+### Performance Improvement
+
+* copy the options for the log only when journaling ([5e521e1](https://github.com/fasenderos/nodejs-order-book/commit/5e521e11b304c9b7349b4c542e933af76c06ee4a))
+* make the ID map of a price level smaller ([e174725](https://github.com/fasenderos/nodejs-order-book/commit/e1747255aa0c7b46c73d617752a98ba7e3b1e6cd))
+
+### Test
+
+* add the mirror cases for stop direction and post-only modify ([b39af95](https://github.com/fasenderos/nodejs-order-book/commit/b39af9519353f5148bc0252a5c1614870a75d499))
+* check order book invariants on random sequences ([3cd4873](https://github.com/fasenderos/nodejs-order-book/commit/3cd487388f878adce38dc92721184b635512dba1))
+* count only completed events in the random sequences ([93d7f1a](https://github.com/fasenderos/nodejs-order-book/commit/93d7f1a72d70030a2930f46f992ece65594fd0f4))
+* harden the random sequence checks ([dc19899](https://github.com/fasenderos/nodejs-order-book/commit/dc19899f4312f2af674d4f94f0ff2e15b2f17fe5))
+
 ## [10.2.3](https://github.com/fasenderos/nodejs-order-book/compare/v10.2.2...v10.2.3) (2026-12-30)
 
 ### Chore
