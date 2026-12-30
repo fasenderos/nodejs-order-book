@@ -24,7 +24,7 @@ const MAX_PRICE = 110;
 const IDS = Array.from({ length: 40 }, (_, i) => `id${i}`);
 
 // `SEEDS=7 npm run test:ci` runs only seed 7, `SEEDS=40-540` a range
-const [FIRST_SEED, LAST_SEED = FIRST_SEED] = (process.env.SEEDS ?? "0-39")
+const [FIRST_SEED, LAST_SEED = FIRST_SEED] = (process.env.SEEDS ?? "0-59")
 	.split("-")
 	.map(Number);
 
@@ -155,7 +155,9 @@ const run = (
 
 const countEvents = (
 	operation: Operation,
+	// undefined when the operation cannot trade
 	submittedSize: number | undefined,
+	wasOCO: boolean,
 	response: IProcessOrder | ICancelOrder | undefined,
 ) => {
 	if (response === undefined) return;
@@ -166,6 +168,9 @@ const countEvents = (
 		return;
 	}
 	const code = response.err?.code;
+	if (operation.type === "modify" && wasOCO && response.err === null) {
+		seen["modified OCO"]++;
+	}
 	if (submittedSize !== undefined && response.quantityLeft < submittedSize) {
 		seen.trade++;
 		if (operation.type === OrderType.OCO) seen["OCO that trades on entry"]++;
@@ -291,19 +296,18 @@ const runSeed = (seed: number) => {
 			if (step === STEPS / 2) halfway = ob.snapshot();
 			const operation = randomOperation(random, ob.marketPrice);
 			position = `step ${step}, ${JSON.stringify(operation)}`;
-			if (operation.type === "modify") {
-				const order = ob.order(operation.orderID);
-				if (order?.ocoStopPrice !== undefined) seen["modified OCO"]++;
-			}
+			const modified =
+				operation.type === "modify" ? ob.order(operation.orderID) : undefined;
+			const wasOCO = modified?.ocoStopPrice !== undefined;
 			const submittedSize =
 				operation.type === "modify"
-					? (operation.orderUpdate.size ?? ob.order(operation.orderID)?.size)
+					? modified && (operation.orderUpdate.size ?? modified.size)
 					: operation.type === "cancel"
 						? undefined
 						: operation.size;
 			const response = run(ob, operation);
 			if (response?.log !== undefined) journal.push(response.log);
-			countEvents(operation, submittedSize, response);
+			countEvents(operation, submittedSize, wasOCO, response);
 			checkResponse(response);
 			checkBook(ob);
 		}
