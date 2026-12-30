@@ -891,7 +891,7 @@ await saveLog(order.log)
 
 ### Prerequisites
 
-- Node.js 18+
+- Node.js 22.22.2+, 24.15+ or 26+
 - npm (or yarn / pnpm)
 
 ### Setup
