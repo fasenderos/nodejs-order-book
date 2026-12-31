@@ -88,7 +88,10 @@ export class LimitOrder extends BaseOrder {
 	private readonly _takerQty: number;
 	private readonly _postOnly: boolean;
 	// Refers to the linked Stop Limit order stopPrice
-	private readonly _ocoStopPrice?: number;
+	private _ocoStopPrice?: number;
+	// Neighbours in the queue of the price level
+	prev: LimitOrder | undefined = undefined;
+	next: LimitOrder | undefined = undefined;
 	constructor(options: InternalLimitOrderOptions) {
 		super(options);
 		this._type = options.type;
@@ -145,8 +148,12 @@ export class LimitOrder extends BaseOrder {
 		return this._ocoStopPrice;
 	}
 
-	toString = (): string =>
-		`${this._id}:
+	set ocoStopPrice(price: number | undefined) {
+		this._ocoStopPrice = price;
+	}
+
+	toString(): string {
+		return `${this._id}:
     type: ${this.type}
     side: ${this._side}
     size: ${this._size}
@@ -156,29 +163,32 @@ export class LimitOrder extends BaseOrder {
     timeInForce: ${this._timeInForce}
     makerQty: ${this._makerQty}
     takerQty: ${this._takerQty}`;
+	}
 
-	toJSON = (): string | null => safeStringify(this.toObject());
+	toJSON(): string | null {
+		return safeStringify(this.toObject());
+	}
 
-	toObject = (): ILimitOrder => ({
-		id: this._id,
-		type: this.type,
-		side: this._side,
-		size: this._size,
-		origSize: this._origSize,
-		price: this._price,
-		time: this._time,
-		timeInForce: this._timeInForce,
-		makerQty: this._makerQty,
-		takerQty: this._takerQty,
-		...(this._postOnly ? { postOnly: true } : {}),
-		...(this._ocoStopPrice !== undefined
-			? { ocoStopPrice: this._ocoStopPrice }
-			: {}),
-		...(this._accountId ? { accountId: this._accountId } : {}),
-		...(this._stpMode !== SelfTradePreventionMode.NONE
-			? { stpMode: this._stpMode }
-			: {}),
-	});
+	toObject(): ILimitOrder {
+		const o: ILimitOrder = {
+			id: this._id,
+			type: this.type,
+			side: this._side,
+			size: this._size,
+			origSize: this._origSize,
+			price: this._price,
+			time: this._time,
+			timeInForce: this._timeInForce,
+			makerQty: this._makerQty,
+			takerQty: this._takerQty,
+		};
+		if (this._postOnly) o.postOnly = true;
+		if (this._ocoStopPrice !== undefined) o.ocoStopPrice = this._ocoStopPrice;
+		if (this._accountId) o.accountId = this._accountId;
+		if (this._stpMode !== SelfTradePreventionMode.NONE)
+			o.stpMode = this._stpMode;
+		return o;
+	}
 }
 
 export class StopMarketOrder extends BaseOrder {
@@ -200,28 +210,33 @@ export class StopMarketOrder extends BaseOrder {
 		return this._stopPrice;
 	}
 
-	toString = (): string =>
-		`${this._id}:
+	toString(): string {
+		return `${this._id}:
     type: ${this.type}
     side: ${this._side}
     size: ${this._size}
     stopPrice: ${this._stopPrice}
     time: ${this._time}`;
+	}
 
-	toJSON = (): string | null => safeStringify(this.toObject());
+	toJSON(): string | null {
+		return safeStringify(this.toObject());
+	}
 
-	toObject = (): IStopMarketOrder => ({
-		id: this._id,
-		type: this.type,
-		side: this._side,
-		size: this._size,
-		stopPrice: this._stopPrice,
-		time: this._time,
-		...(this._accountId ? { accountId: this._accountId } : {}),
-		...(this._stpMode !== SelfTradePreventionMode.NONE
-			? { stpMode: this._stpMode }
-			: {}),
-	});
+	toObject(): IStopMarketOrder {
+		const o: IStopMarketOrder = {
+			id: this._id,
+			type: this.type,
+			side: this._side,
+			size: this._size,
+			stopPrice: this._stopPrice,
+			time: this._time,
+		};
+		if (this._accountId) o.accountId = this._accountId;
+		if (this._stpMode !== SelfTradePreventionMode.NONE)
+			o.stpMode = this._stpMode;
+		return o;
+	}
 }
 
 export class StopLimitOrder extends BaseOrder {
@@ -270,8 +285,8 @@ export class StopLimitOrder extends BaseOrder {
 		return this._isOCO;
 	}
 
-	toString = (): string =>
-		`${this._id}:
+	toString(): string {
+		return `${this._id}:
     type: ${this.type}
     side: ${this._side}
     size: ${this._size}
@@ -280,24 +295,29 @@ export class StopLimitOrder extends BaseOrder {
 	isOCO: ${this.isOCO}
     timeInForce: ${this._timeInForce}
     time: ${this._time}`;
+	}
 
-	toJSON = (): string | null => safeStringify(this.toObject());
+	toJSON(): string | null {
+		return safeStringify(this.toObject());
+	}
 
-	toObject = (): IStopLimitOrder => ({
-		id: this._id,
-		type: this.type,
-		side: this._side,
-		size: this._size,
-		price: this._price,
-		stopPrice: this._stopPrice,
-		isOCO: this.isOCO,
-		timeInForce: this._timeInForce,
-		time: this._time,
-		...(this._accountId ? { accountId: this._accountId } : {}),
-		...(this._stpMode !== SelfTradePreventionMode.NONE
-			? { stpMode: this._stpMode }
-			: {}),
-	});
+	toObject(): IStopLimitOrder {
+		const o: IStopLimitOrder = {
+			id: this._id,
+			type: this.type,
+			side: this._side,
+			size: this._size,
+			price: this._price,
+			stopPrice: this._stopPrice,
+			isOCO: this.isOCO,
+			timeInForce: this._timeInForce,
+			time: this._time,
+		};
+		if (this._accountId) o.accountId = this._accountId;
+		if (this._stpMode !== SelfTradePreventionMode.NONE)
+			o.stpMode = this._stpMode;
+		return o;
+	}
 }
 
 export const OrderFactory = {

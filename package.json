@@ -40,7 +40,6 @@
     "prepare": "husky"
   },
   "dependencies": {
-    "denque": "2.1.0",
     "functional-red-black-tree": "1.0.1"
   },
   "devDependencies": {

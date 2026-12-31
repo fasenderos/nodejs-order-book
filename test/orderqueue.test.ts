@@ -55,27 +55,38 @@ void test("it should append/update/remove orders from queue", () => {
 		makerQty: 10,
 		takerQty: 0,
 	});
+	oq.append(order3);
 
-	// Test update. Number of orders is always 2
-	oq.update(head, order3);
+	// A partial fill keeps the order at the head
+	oq.reduce(order1, 2);
+	assert.equal(order1.size, 3);
+	assert.equal(oq.volume(), 18);
+	assert.equal(oq.len(), 3);
+	assert.equal(oq.head(), order1);
 
-	assert.equal(oq.volume(), 15);
-	assert.equal(oq.len(), 2);
+	const ids = () => oq.toArray().map((o) => o.id);
 
-	const head2 = oq.head();
-	const tail2 = oq.tail();
-	assert.deepStrictEqual(head2, order3);
-	assert.deepStrictEqual(tail2, order2);
-
+	// Remove from the middle, then the tail, then the head
+	oq.remove(order2);
+	assert.deepStrictEqual(ids(), ["order1", "order3"]);
+	assert.equal(oq.volume(), 13);
 	oq.remove(order3);
+	assert.deepStrictEqual(ids(), ["order1"]);
+	assert.equal(oq.tail(), order1);
+	oq.append(order2);
+	oq.remove(order1);
+	assert.deepStrictEqual(ids(), ["order2"]);
+	assert.equal(oq.head(), order2);
+	assert.equal(oq.tail(), order2);
 
-	// order2 is head and tail
-	const head3 = oq.head();
-	const tail3 = oq.tail();
-	assert.equal(oq.len(), 1);
-	assert.equal(oq.volume(), 5);
-	assert.deepStrictEqual(head3, order2);
-	assert.deepStrictEqual(tail3, order2);
+	// Empty the queue and use it again
+	oq.remove(order2);
+	assert.equal(oq.len(), 0);
+	assert.equal(oq.volume(), 0);
+	assert.equal(oq.head(), undefined);
+	assert.equal(oq.tail(), undefined);
+	oq.append(order3);
+	assert.deepStrictEqual(ids(), ["order3"]);
 });
 
 void test("it should update order size and the volume", () => {

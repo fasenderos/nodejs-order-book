@@ -7,7 +7,7 @@ export class StopBook {
 	private readonly bids: StopSide;
 	private readonly asks: StopSide;
 	// Pending stop orders by ID
-	private orders: { [key: string]: StopOrder } = Object.create(null);
+	private readonly orders = new Map<string, StopOrder>();
 
 	constructor() {
 		this.bids = new StopSide(Side.BUY);
@@ -17,7 +17,7 @@ export class StopBook {
 	add = (order: StopOrder): void => {
 		const stopSide = order.side === Side.BUY ? this.bids : this.asks;
 		stopSide.append(order);
-		this.orders[order.id] = order;
+		this.orders.set(String(order.id), order);
 	};
 
 	isEmpty = (): boolean => {
@@ -27,7 +27,7 @@ export class StopBook {
 	};
 
 	get = (id: string): StopOrder | undefined => {
-		return this.orders[id];
+		return this.orders.get(String(id));
 	};
 
 	remove = (
@@ -37,7 +37,7 @@ export class StopBook {
 	): StopOrder | undefined => {
 		const stopSide = side === Side.BUY ? this.bids : this.asks;
 		const order = stopSide.remove(id, stopPrice);
-		if (order !== undefined) delete this.orders[id];
+		if (order !== undefined) this.orders.delete(String(id));
 		return order;
 	};
 
@@ -67,7 +67,7 @@ export class StopBook {
 		const triggered: StopOrder[] = [];
 		for (const queue of queues) {
 			for (const order of queue.toArray()) {
-				delete this.orders[order.id];
+				this.orders.delete(String(order.id));
 				triggered.push(order);
 			}
 			this.removePriceLevel(side, queue.price);
