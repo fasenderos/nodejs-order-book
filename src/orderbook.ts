@@ -54,7 +54,7 @@ const isOCOStop = (stop: IStopOrder): boolean =>
 	"isOCO" in stop && stop.isOCO === true;
 
 export class OrderBook {
-	private orders: { [key: string]: LimitOrder } = Object.create(null);
+	private readonly orders = new Map<string, LimitOrder>();
 	private _lastOp = 0;
 	private _marketPrice = 0;
 	// Lowest and highest price traded since stop orders were last checked
@@ -257,7 +257,7 @@ export class OrderBook {
 		orderID: string,
 		orderUpdate: OrderUpdatePrice | OrderUpdateSize,
 	): IProcessOrder => {
-		const order = this.orders[orderID];
+		const order = this.orders.get(String(orderID));
 		if (order === undefined) {
 			return {
 				done: [],
@@ -278,7 +278,7 @@ export class OrderBook {
 					response.err = CustomError(ERROR.LIMIT_ORDER_POST_ONLY);
 					return response;
 				}
-				this._cancelOrder(order.id, true);
+				(order.side === Side.BUY ? this.bids : this.asks).remove(order);
 				this.createLimitOrder(
 					response,
 					order.side,
@@ -291,10 +291,15 @@ export class OrderBook {
 					order.accountId,
 					SelfTradePreventionMode.NONE,
 				);
+				// If it rests it has replaced the old entry. Deleting that one up front would
+				// make the Map slow when the same order is modified over and over
+				if (this.orders.get(String(order.id)) === order) {
+					this.orders.delete(String(order.id));
+				}
 				// The stop leg must be up to date before stops are triggered
 				const stop = this.stopBook.get(order.id);
 				if (order.ocoStopPrice !== undefined && stop !== undefined) {
-					if (this.orders[order.id]?.ocoStopPrice !== undefined) {
+					if (this.orders.get(String(order.id))?.ocoStopPrice !== undefined) {
 						stop.size = newSize;
 					} else {
 						this.removeLinkedStop(order);
@@ -337,7 +342,7 @@ export class OrderBook {
 	 * @returns The order if exists or `undefined`
 	 */
 	public order = (orderID: string): ILimitOrder | undefined => {
-		return this.orders[orderID]?.toObject();
+		return this.orders.get(String(orderID))?.toObject();
 	};
 
 	// Returns price levels and volume at price level
@@ -481,7 +486,7 @@ export class OrderBook {
 				takerAccountId,
 				takerStpMode,
 			);
-			response.done = response.done.concat(done);
+			for (const order of done) response.done.push(order);
 			response.partial = partial;
 			response.partialQuantityProcessed = partialQuantityProcessed;
 			quantityToTrade = quantityLeft;
@@ -492,7 +497,7 @@ export class OrderBook {
 				if (response.stpExpired === undefined) {
 					response.stpExpired = [];
 				}
-				response.stpExpired = response.stpExpired.concat(stpExpired);
+				for (const order of stpExpired) response.stpExpired.push(order);
 			}
 		}
 		response.quantityLeft = quantityToTrade;
@@ -602,7 +607,7 @@ export class OrderBook {
 			if (response.err !== null) return response;
 
 			// The stop exists only if the limit leg rests without having traded
-			if (this.orders[options.id]?.ocoStopPrice !== undefined) {
+			if (this.orders.get(String(options.id))?.ocoStopPrice !== undefined) {
 				this.stopBook.add(stopLimit);
 				response.done.push(stopLimit.toObject());
 			}
@@ -638,6 +643,13 @@ export class OrderBook {
 		if (![...limits, ...stops].every(({ size }) => isValidSize(size))) {
 			throw CustomError(ERROR.INVALID_QUANTITY);
 		}
+		// A string price would open a second level next to the one of the number
+		const priced = [...limits, ...stops].filter(
+			({ type }) => type !== OrderType.STOP_MARKET,
+		) as Array<{ price: number }>;
+		if (!priced.every(({ price }) => isPositiveFinite(price))) {
+			throw CustomError(ERROR.INVALID_PRICE);
+		}
 
 		const limitById = new Map(limits.map((order) => [String(order.id), order]));
 		if (limitById.size < limits.length) {
@@ -662,7 +674,7 @@ export class OrderBook {
 				...limit,
 				ocoStopPrice: linkedStops.get(String(limit.id))?.stopPrice,
 			});
-			this.orders[order.id] = order;
+			this.orders.set(String(order.id), order);
 			(order.side === Side.BUY ? this.bids : this.asks).append(order);
 		}
 	};
@@ -707,10 +719,10 @@ export class OrderBook {
 		orderID: string,
 		internalDeletion = false,
 	): ICancelOrder | undefined => {
-		const order = this.orders[orderID];
+		const order = this.orders.get(String(orderID));
 		const response: ICancelOrder = {};
 		if (order !== undefined) {
-			delete this.orders[orderID];
+			this.orders.delete(String(orderID));
 			const side = order.side === Side.BUY ? this.bids : this.asks;
 			response.order = side.remove(order)?.toObject();
 
@@ -819,7 +831,7 @@ export class OrderBook {
 				takerAccountId,
 				stpMode,
 			);
-			response.done = response.done.concat(done);
+			for (const order of done) response.done.push(order);
 			response.partial = partial;
 			response.partialQuantityProcessed = partialQuantityProcessed;
 			quantityToTrade = quantityLeft;
@@ -831,7 +843,7 @@ export class OrderBook {
 				if (response.stpExpired === undefined) {
 					response.stpExpired = [];
 				}
-				response.stpExpired = response.stpExpired.concat(stpExpired);
+				for (const order of stpExpired) response.stpExpired.push(order);
 			}
 			bestPrice = iter();
 		}
@@ -860,15 +872,13 @@ export class OrderBook {
 				accountId: takerAccountId,
 				stpMode: stpMode,
 				// An OCO limit leg that traded on entry has no stop to refer to
-				...(ocoStopPrice !== undefined && takerQty === 0
-					? { ocoStopPrice }
-					: {}),
+				ocoStopPrice: takerQty === 0 ? ocoStopPrice : undefined,
 			});
 			if (response.done.length > 0) {
 				response.partialQuantityProcessed = size - quantityToTrade;
 				response.partial = order.toObject();
 			}
-			this.orders[orderID] = sideToAdd.append(order);
+			this.orders.set(String(orderID), sideToAdd.append(order));
 		} else {
 			let totalQuantity = 0;
 			let totalPrice = 0;
@@ -945,7 +955,7 @@ export class OrderBook {
 		const { id, side, size, accountId, stpMode } = stopOrder;
 		const response = this.getProcessOrderResponse(size);
 		// Only in a snapshot of a version before 11, which did not check these IDs
-		if (this.orders[id] !== undefined) {
+		if (this.orders.get(String(id)) !== undefined) {
 			response.err = CustomError(ERROR.ORDER_ALREDY_EXISTS);
 			return response;
 		}
@@ -1206,16 +1216,13 @@ export class OrderBook {
 					}
 
 					if (response.quantityLeft < headOrder.size) {
-						const partial = OrderFactory.createOrder({
-							...headOrder.toObject(),
-							size: headOrder.size - response.quantityLeft,
-							// The linked OCO stop is removed below on any fill
-							ocoStopPrice: undefined,
-						});
-						response.partial = partial.toObject();
-						this.orders[headOrder.id] = partial;
+						const side = headOrder.side === Side.BUY ? this.bids : this.asks;
+						side.reduce(headOrder, response.quantityLeft);
+						// Any fill removes the linked OCO stop
+						this.removeLinkedStop(headOrder);
+						headOrder.ocoStopPrice = undefined;
+						response.partial = headOrder.toObject();
 						response.partialQuantityProcessed = response.quantityLeft;
-						orderQueue.update(headOrder, partial);
 						response.quantityLeft = 0;
 					} else {
 						response.quantityLeft = response.quantityLeft - headOrder.size;
@@ -1297,22 +1304,18 @@ export class OrderBook {
 		takerAccountId?: string,
 		stpMode?: SelfTradePreventionMode,
 	): boolean => {
-		// Necessary condition, so it is safe to reject on regardless of STP.
-		if (orderSide.volume() < size) {
-			return false;
-		}
-		if (!this.shouldCheckSelfTrade(takerAccountId, stpMode)) {
-			let cumulativeSize = 0;
-			// biome-ignore lint/suspicious/useIterableCallbackReturn: the forEach of the priceTree must return true to break the loop
-			orderSide.priceTree().forEach((levelPrice: number, level: OrderQueue) => {
-				if (isLevelReachable(levelPrice) && cumulativeSize < size) {
-					cumulativeSize += level.volume();
-				} else {
-					return true; // break the loop
-				}
-			});
-			return cumulativeSize >= size;
-		}
+		// Necessary condition regardless of STP, and the only one without it
+		let cumulativeSize = 0;
+		// biome-ignore lint/suspicious/useIterableCallbackReturn: the forEach of the priceTree must return true to break the loop
+		orderSide.priceTree().forEach((levelPrice: number, level: OrderQueue) => {
+			if (isLevelReachable(levelPrice) && cumulativeSize < size) {
+				cumulativeSize += level.volume();
+			} else {
+				return true; // break the loop
+			}
+		});
+		if (cumulativeSize < size) return false;
+		if (!this.shouldCheckSelfTrade(takerAccountId, stpMode)) return true;
 		// A same-account maker is not tradeable, so the walk has to inspect orders
 		// rather than just level volumes. The price tree is ordered best-price-first
 		// on both sides, which is the order the matcher consumes levels in. Snapshot
@@ -1355,7 +1358,10 @@ export class OrderBook {
 
 	// IDs are unique across resting and pending stop orders
 	private readonly isDuplicateId = (id: string): boolean => {
-		return this.orders[id] !== undefined || this.stopBook.get(id) !== undefined;
+		return (
+			this.orders.get(String(id)) !== undefined ||
+			this.stopBook.get(id) !== undefined
+		);
 	};
 
 	private readonly validateMarketOrder = (

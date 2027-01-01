@@ -933,7 +933,7 @@ void test("test oco order", () => {
 		assert.equal(order.isOCO, true);
 		// The limit oco must be in the tail of the price level 120
 		// @ts-expect-error bids is private
-		assert.equal(ob.asks._prices[120].tail()?.id === "oco-sell-1", true);
+		assert.equal(ob.asks._priceTree.get(120).tail()?.id === "oco-sell-1", true);
 	});
 
 	//  Here marketPrice is 110, lowest sell is 110 and highest buy is 90
@@ -947,7 +947,7 @@ void test("test oco order", () => {
 		assert.equal(order.isOCO, true);
 		// The limit oco must be in the tail of the price level 120
 		// @ts-expect-error bids is private
-		assert.equal(ob.asks._prices[120].tail()?.id === "oco-sell-2", true);
+		assert.equal(ob.asks._priceTree.get(120).tail()?.id === "oco-sell-2", true);
 	});
 
 	// Removing the limit order should remove also the stop limit
@@ -974,7 +974,7 @@ void test("test oco order", () => {
 		assert.equal(order.isOCO, true);
 		// The limit oco must be in the tail of the price level 120
 		// @ts-expect-error bids is private
-		assert.equal(ob.asks._prices[120].tail()?.id === "oco-sell-2", true);
+		assert.equal(ob.asks._priceTree.get(120).tail()?.id === "oco-sell-2", true);
 	}
 
 	{
@@ -2101,4 +2101,20 @@ void test("quantityLeft is the taker's own when a stop order is triggered", () =
 	const market = bookWithMarketPrice();
 	market.stopMarket({ side: Side.BUY, size: 20, stopPrice: 104 });
 	assert.equal(market.market({ side: Side.BUY, size: 1 }).quantityLeft, 0);
+});
+
+void test("a partial fill updates the volume and the total of its side", () => {
+	for (const side of [Side.SELL, Side.BUY]) {
+		const ob = new OrderBook();
+		const taker = side === Side.SELL ? Side.BUY : Side.SELL;
+		ob.limit({ side, id: "maker", size: 10, price: 5 });
+		ob.market({ side: taker, size: 9 });
+		// @ts-expect-error asks and bids are private
+		const bookSide = side === Side.SELL ? ob.asks : ob.bids;
+		assert.equal(bookSide.volume(), 1);
+		assert.equal(bookSide.total(), 5);
+		ob.market({ side: taker, size: 1 });
+		assert.equal(bookSide.volume(), 0);
+		assert.equal(bookSide.total(), 0);
+	}
 });

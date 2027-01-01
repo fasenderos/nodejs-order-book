@@ -61,7 +61,7 @@ Designed for trading systems, exchanges, and HFT simulations. </br></br>
 - Order cancellation
 - Order price and/or size modification
 - Snapshot and journaling for order book state persistence and recovery
-- **High throughput** — benchmarked at 300k+ trades per second
+- **High throughput** — around 1 million operations per second in simulated mixed order flow, up to 1.5 million in a liquid market (`npm run bench:sim`, Node.js 24, Intel Core i7-1165G7)
 - Full TypeScript support with dual ESM/CJS exports
 
 ## Quick Start
@@ -1075,6 +1075,7 @@ v11 needs Node.js 20 or later and accepts only [integer sizes](#order-sizes). Th
 What v11 does with a snapshot taken by an older version:
 
 - It throws `INVALID_QUANTITY` if a size is not a positive integer.
+- It throws `INVALID_PRICE` if the price of a limit or stop-limit order is not a positive number, for example a string.
 - It drops the stop of an [OCO](#oco) whose limit order has already traded or is gone. Older versions could leave such a stop pending, and it could still trigger. The other OCO stops take the size of their limit order.
 - If an OCO still has two stops, it keeps the one at the `ocoStopPrice` of the limit order, or the newest if none matches.
 - After that, it throws `ORDER_ALREDY_EXISTS` if two resting orders, or two stop orders, have the same ID. Remove one of them from the snapshot, or give it another ID.
@@ -1112,6 +1113,9 @@ npm run test:cov
 
 # Run benchmarks (build first)
 npm run bench
+
+# Simulate realistic mixed order flow (build first)
+npm run bench:sim
 ```
 
 ### Commands
@@ -1123,6 +1127,7 @@ npm run bench
 | `npm run test:dev` | Run tests in watch mode |
 | `npm run test:cov` | Run tests with lcov coverage report |
 | `npm run bench` | Run performance benchmarks |
+| `npm run bench:sim` | Run simulations of mixed order flow (throughput, fills and latency percentiles) |
 | `npm run lint` | Check code style with Biome |
 | `npm run lint:fix` | Auto-fix lint issues |
 | `npm run clean` | Clean build output |

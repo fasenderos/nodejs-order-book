@@ -6,8 +6,9 @@ import { OrderQueue } from "./orderqueue";
 import { type OrderUpdatePrice, type OrderUpdateSize, Side } from "./types";
 
 export class OrderSide {
+	// Also used to look a level up. A Map would be slower when the same price keeps
+	// coming and going: its deleted entries pile up on one key until it is rebuilt
 	private _priceTree: createRBTree.Tree<number, OrderQueue>;
-	private _prices: { [key: string]: OrderQueue } = {};
 	private _volume = 0;
 	private _total = 0;
 	private _numOrders = 0;
@@ -51,29 +52,27 @@ export class OrderSide {
 	// appends order to definite price level
 	append = (order: LimitOrder): LimitOrder => {
 		const price = order.price;
-		const strPrice = price.toString();
-		if (this._prices[strPrice] === undefined) {
-			const priceQueue = new OrderQueue(price);
-			this._prices[strPrice] = priceQueue;
+		let priceQueue = this._priceTree.get(price);
+		if (!priceQueue) {
+			priceQueue = new OrderQueue(price);
 			this._priceTree = this._priceTree.insert(price, priceQueue);
 			this._depthSide += 1;
 		}
 		this._numOrders += 1;
 		this._volume += order.size;
 		this._total += order.size * order.price;
-		return this._prices[strPrice].append(order);
+		return priceQueue.append(order);
 	};
 
 	// removes order from definite price level
 	remove = (order: LimitOrder): LimitOrder => {
 		const price = order.price;
-		const strPrice = price.toString();
-		if (this._prices[strPrice] === undefined) {
+		const priceQueue = this._priceTree.get(price);
+		if (!priceQueue) {
 			throw CustomError(ERROR.INVALID_PRICE_LEVEL);
 		}
-		this._prices[strPrice].remove(order);
-		if (this._prices[strPrice].len() === 0) {
-			delete this._prices[strPrice];
+		priceQueue.remove(order);
+		if (priceQueue.len() === 0) {
 			this._priceTree = this._priceTree.remove(price);
 			this._depthSide -= 1;
 		}
@@ -82,6 +81,13 @@ export class OrderSide {
 		this._volume -= order.size;
 		this._total -= order.size * order.price;
 		return order;
+	};
+
+	// takes a partial fill from an order, which keeps its place in the queue
+	reduce = (order: LimitOrder, quantity: number): void => {
+		(this._priceTree.get(order.price) as OrderQueue).reduce(order, quantity);
+		this._volume -= quantity;
+		this._total -= quantity * order.price;
 	};
 
 	// Update the price of an order and return the order with the updated price
@@ -109,7 +115,7 @@ export class OrderSide {
 		this._volume += orderUpdate.size - oldOrder.size;
 		this._total +=
 			orderUpdate.size * newOrderPrice - oldOrder.size * oldOrder.price;
-		this._prices[oldOrder.price.toString()].updateOrderSize(
+		(this._priceTree.get(oldOrder.price) as OrderQueue).updateOrderSize(
 			oldOrder,
 			orderUpdate.size,
 		);
@@ -154,11 +160,12 @@ export class OrderSide {
 
 	// returns all orders
 	orders = (): LimitOrder[] => {
-		let orders: LimitOrder[] = [];
-		for (const price in this._prices) {
-			const allOrders = this._prices[price].toArray();
-			orders = orders.concat(allOrders);
-		}
+		const orders: LimitOrder[] = [];
+		this._priceTree.forEach((_price, queue) => {
+			for (const order of queue.toArray()) orders.push(order);
+		});
+		// Lowest price first on both sides
+		orders.sort((a, b) => a.price - b.price);
 		return orders;
 	};
 

@@ -18,6 +18,7 @@
   "scripts": {
     "addscope": "node tools/packagejson name @fasenderos/nodejs-order-book",
     "bench": "node benchmarks/benchmark_lob.js",
+    "bench:sim": "node benchmarks/simulation.js",
     "build": "npm run build:cjs && npm run build:esm && npm run build:types",
     "build:cjs": "node tools/cleanup cjs && tsc -p config/tsconfig.cjs.json",
     "build:esm": "node tools/cleanup esm && tsc -p config/tsconfig.esm.json",
@@ -40,7 +41,6 @@
     "prepare": "husky"
   },
   "dependencies": {
-    "denque": "2.1.0",
     "functional-red-black-tree": "1.0.1"
   },
   "devDependencies": {
