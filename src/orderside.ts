@@ -6,8 +6,9 @@ import { OrderQueue } from "./orderqueue";
 import { type OrderUpdatePrice, type OrderUpdateSize, Side } from "./types";
 
 export class OrderSide {
+	// Also used to look a level up. A Map would be slower when the same price keeps
+	// coming and going: its deleted entries pile up on one key until it is rebuilt
 	private _priceTree: createRBTree.Tree<number, OrderQueue>;
-	private _prices: Map<number, OrderQueue> = new Map();
 	private _volume = 0;
 	private _total = 0;
 	private _numOrders = 0;
@@ -51,10 +52,9 @@ export class OrderSide {
 	// appends order to definite price level
 	append = (order: LimitOrder): LimitOrder => {
 		const price = order.price;
-		let priceQueue = this._prices.get(price);
-		if (priceQueue === undefined) {
+		let priceQueue = this._priceTree.get(price);
+		if (!priceQueue) {
 			priceQueue = new OrderQueue(price);
-			this._prices.set(price, priceQueue);
 			this._priceTree = this._priceTree.insert(price, priceQueue);
 			this._depthSide += 1;
 		}
@@ -67,13 +67,12 @@ export class OrderSide {
 	// removes order from definite price level
 	remove = (order: LimitOrder): LimitOrder => {
 		const price = order.price;
-		const priceQueue = this._prices.get(price);
-		if (priceQueue === undefined) {
+		const priceQueue = this._priceTree.get(price);
+		if (!priceQueue) {
 			throw CustomError(ERROR.INVALID_PRICE_LEVEL);
 		}
 		priceQueue.remove(order);
 		if (priceQueue.len() === 0) {
-			this._prices.delete(price);
 			this._priceTree = this._priceTree.remove(price);
 			this._depthSide -= 1;
 		}
@@ -86,7 +85,7 @@ export class OrderSide {
 
 	// takes a partial fill from an order, which keeps its place in the queue
 	reduce = (order: LimitOrder, quantity: number): void => {
-		(this._prices.get(order.price) as OrderQueue).reduce(order, quantity);
+		(this._priceTree.get(order.price) as OrderQueue).reduce(order, quantity);
 		this._volume -= quantity;
 		this._total -= quantity * order.price;
 	};
@@ -116,7 +115,7 @@ export class OrderSide {
 		this._volume += orderUpdate.size - oldOrder.size;
 		this._total +=
 			orderUpdate.size * newOrderPrice - oldOrder.size * oldOrder.price;
-		(this._prices.get(oldOrder.price) as OrderQueue).updateOrderSize(
+		(this._priceTree.get(oldOrder.price) as OrderQueue).updateOrderSize(
 			oldOrder,
 			orderUpdate.size,
 		);

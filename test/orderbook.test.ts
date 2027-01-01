@@ -933,7 +933,7 @@ void test("test oco order", () => {
 		assert.equal(order.isOCO, true);
 		// The limit oco must be in the tail of the price level 120
 		// @ts-expect-error bids is private
-		assert.equal(ob.asks._prices.get(120).tail()?.id === "oco-sell-1", true);
+		assert.equal(ob.asks._priceTree.get(120).tail()?.id === "oco-sell-1", true);
 	});
 
 	//  Here marketPrice is 110, lowest sell is 110 and highest buy is 90
@@ -947,7 +947,7 @@ void test("test oco order", () => {
 		assert.equal(order.isOCO, true);
 		// The limit oco must be in the tail of the price level 120
 		// @ts-expect-error bids is private
-		assert.equal(ob.asks._prices.get(120).tail()?.id === "oco-sell-2", true);
+		assert.equal(ob.asks._priceTree.get(120).tail()?.id === "oco-sell-2", true);
 	});
 
 	// Removing the limit order should remove also the stop limit
@@ -974,7 +974,7 @@ void test("test oco order", () => {
 		assert.equal(order.isOCO, true);
 		// The limit oco must be in the tail of the price level 120
 		// @ts-expect-error bids is private
-		assert.equal(ob.asks._prices.get(120).tail()?.id === "oco-sell-2", true);
+		assert.equal(ob.asks._priceTree.get(120).tail()?.id === "oco-sell-2", true);
 	}
 
 	{

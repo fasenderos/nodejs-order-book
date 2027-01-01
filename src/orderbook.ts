@@ -278,7 +278,7 @@ export class OrderBook {
 					response.err = CustomError(ERROR.LIMIT_ORDER_POST_ONLY);
 					return response;
 				}
-				this._cancelOrder(order.id, true);
+				(order.side === Side.BUY ? this.bids : this.asks).remove(order);
 				this.createLimitOrder(
 					response,
 					order.side,
@@ -291,6 +291,11 @@ export class OrderBook {
 					order.accountId,
 					SelfTradePreventionMode.NONE,
 				);
+				// If it rests it has replaced the old entry. Deleting that one up front would
+				// make the Map slow when the same order is modified over and over
+				if (this.orders.get(String(order.id)) === order) {
+					this.orders.delete(String(order.id));
+				}
 				// The stop leg must be up to date before stops are triggered
 				const stop = this.stopBook.get(order.id);
 				if (order.ocoStopPrice !== undefined && stop !== undefined) {
@@ -637,6 +642,13 @@ export class OrderBook {
 		].flatMap((level) => level.orders);
 		if (![...limits, ...stops].every(({ size }) => isValidSize(size))) {
 			throw CustomError(ERROR.INVALID_QUANTITY);
+		}
+		// A string price would open a second level next to the one of the number
+		const priced = [...limits, ...stops].filter(
+			({ type }) => type !== OrderType.STOP_MARKET,
+		) as Array<{ price: number }>;
+		if (!priced.every(({ price }) => isPositiveFinite(price))) {
+			throw CustomError(ERROR.INVALID_PRICE);
 		}
 
 		const limitById = new Map(limits.map((order) => [String(order.id), order]));
@@ -1292,22 +1304,18 @@ export class OrderBook {
 		takerAccountId?: string,
 		stpMode?: SelfTradePreventionMode,
 	): boolean => {
-		// Necessary condition, so it is safe to reject on regardless of STP.
-		if (orderSide.volume() < size) {
-			return false;
-		}
-		if (!this.shouldCheckSelfTrade(takerAccountId, stpMode)) {
-			let cumulativeSize = 0;
-			// biome-ignore lint/suspicious/useIterableCallbackReturn: the forEach of the priceTree must return true to break the loop
-			orderSide.priceTree().forEach((levelPrice: number, level: OrderQueue) => {
-				if (isLevelReachable(levelPrice) && cumulativeSize < size) {
-					cumulativeSize += level.volume();
-				} else {
-					return true; // break the loop
-				}
-			});
-			return cumulativeSize >= size;
-		}
+		// Necessary condition regardless of STP, and the only one without it
+		let cumulativeSize = 0;
+		// biome-ignore lint/suspicious/useIterableCallbackReturn: the forEach of the priceTree must return true to break the loop
+		orderSide.priceTree().forEach((levelPrice: number, level: OrderQueue) => {
+			if (isLevelReachable(levelPrice) && cumulativeSize < size) {
+				cumulativeSize += level.volume();
+			} else {
+				return true; // break the loop
+			}
+		});
+		if (cumulativeSize < size) return false;
+		if (!this.shouldCheckSelfTrade(takerAccountId, stpMode)) return true;
 		// A same-account maker is not tradeable, so the walk has to inspect orders
 		// rather than just level volumes. The price tree is ordered best-price-first
 		// on both sides, which is the order the matcher consumes levels in. Snapshot

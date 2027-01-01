@@ -1075,6 +1075,7 @@ v11 needs Node.js 20 or later and accepts only [integer sizes](#order-sizes). Th
 What v11 does with a snapshot taken by an older version:
 
 - It throws `INVALID_QUANTITY` if a size is not a positive integer.
+- It throws `INVALID_PRICE` if the price of a limit or stop-limit order is not a positive number, for example a string.
 - It drops the stop of an [OCO](#oco) whose limit order has already traded or is gone. Older versions could leave such a stop pending, and it could still trigger. The other OCO stops take the size of their limit order.
 - If an OCO still has two stops, it keeps the one at the `ocoStopPrice` of the limit order, or the newest if none matches.
 - After that, it throws `ORDER_ALREDY_EXISTS` if two resting orders, or two stop orders, have the same ID. Remove one of them from the snapshot, or give it another ID.

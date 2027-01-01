@@ -11,7 +11,7 @@ import {
 	Side,
 	type Snapshot,
 	type StopLimitOrderOptions,
-	type TimeInForce,
+	TimeInForce,
 } from "../src/types";
 import { bookAt, stopIds } from "./helpers";
 
@@ -177,6 +177,41 @@ void test("a snapshot with a decimal size is rejected", () => {
 		);
 	}
 	assert.doesNotThrow(() => new OrderBook({ snapshot: source.snapshot() }));
+});
+
+void test("a snapshot with a price that is not a positive number is rejected", () => {
+	const source = bookAt();
+	source.limit({ id: "a", side: BUY, size: 1, price: 90 });
+	source.limit({ id: "b", side: SELL, size: 1, price: 120 });
+	stopLimit(source, { id: "c" });
+	const { length } = levels(source.snapshot());
+	assert.equal(length, 3);
+	for (let i = 0; i < length; i++) {
+		for (const price of ["100", 0, Number.NaN]) {
+			const snapshot = source.snapshot();
+			Object.assign(levels(snapshot)[i].orders[0], { price });
+			assert.throws(
+				() => new OrderBook({ snapshot }),
+				CustomError(ERROR.INVALID_PRICE),
+			);
+		}
+	}
+});
+
+void test("FOK is filled when the volume of the side exceeds the safe integers", () => {
+	const ob = new OrderBook();
+	ob.limit({ id: "a", side: SELL, size: Number.MAX_SAFE_INTEGER, price: 1 });
+	ob.limit({ id: "b", side: SELL, size: 2, price: 2 });
+	ob.market({ side: BUY, size: Number.MAX_SAFE_INTEGER - 1 });
+	const fok = ob.limit({
+		id: "c",
+		side: BUY,
+		size: 3,
+		price: 2,
+		timeInForce: TimeInForce.FOK,
+	});
+	assert.equal(fok.err, null);
+	assert.deepEqual(ob.depth(), [[], []]);
 });
 
 void test("a journal with a decimal size is rejected", () => {
