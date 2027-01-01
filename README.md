@@ -61,7 +61,7 @@ Designed for trading systems, exchanges, and HFT simulations. </br></br>
 - Order cancellation
 - Order price and/or size modification
 - Snapshot and journaling for order book state persistence and recovery
-- **High throughput** — 500k+ operations per second in simulated mixed order flow (`npm run bench:sim`, Node.js 24, Intel Core i7-1165G7)
+- **High throughput** — around 1 million operations per second in simulated mixed order flow, up to 1.5 million in a liquid market (`npm run bench:sim`, Node.js 24, Intel Core i7-1165G7)
 - Full TypeScript support with dual ESM/CJS exports
 
 ## Quick Start
