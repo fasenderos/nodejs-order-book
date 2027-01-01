@@ -5,7 +5,7 @@ const gaussian = require('gaussian')
 /* New Limits */
 function spamLimitOrders (book, count) {
   for (let i = 0; i < count; i++) {
-    book.limit({ side: 'buy', id: i.toString(), size: 50, price: i })
+    book.limit({ side: 'buy', id: i.toString(), size: 50, price: i + 1 })
   }
 }
 
@@ -54,7 +54,7 @@ bench('Spam 300000 new Limits', (b) => {
 /* New Orders */
 function spamOrders (book, count, variance = 5) {
   for (let i = 0; i < count; i++) {
-    book.limit({ side: 'buy', id: i.toString(), size: 50, price: i % variance })
+    book.limit({ side: 'buy', id: i.toString(), size: 50, price: 1 + i % variance })
   }
 }
 

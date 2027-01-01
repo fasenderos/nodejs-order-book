@@ -61,7 +61,7 @@ Designed for trading systems, exchanges, and HFT simulations. </br></br>
 - Order cancellation
 - Order price and/or size modification
 - Snapshot and journaling for order book state persistence and recovery
-- **High throughput** — benchmarked at 300k+ trades per second
+- **High throughput** — 500k+ operations per second in simulated mixed order flow (`npm run bench:sim`, Node.js 24, Intel Core i7-1165G7)
 - Full TypeScript support with dual ESM/CJS exports
 
 ## Quick Start
@@ -1112,6 +1112,9 @@ npm run test:cov
 
 # Run benchmarks (build first)
 npm run bench
+
+# Simulate realistic mixed order flow (build first)
+npm run bench:sim
 ```
 
 ### Commands
@@ -1123,6 +1126,7 @@ npm run bench
 | `npm run test:dev` | Run tests in watch mode |
 | `npm run test:cov` | Run tests with lcov coverage report |
 | `npm run bench` | Run performance benchmarks |
+| `npm run bench:sim` | Run simulations of mixed order flow (throughput, fills and latency percentiles) |
 | `npm run lint` | Check code style with Biome |
 | `npm run lint:fix` | Auto-fix lint issues |
 | `npm run clean` | Clean build output |
