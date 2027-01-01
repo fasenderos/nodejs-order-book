@@ -69,11 +69,24 @@ function apply (book, op) {
 
 // Number of resting orders that were filled, in full or in part
 function countFills (response, takerId) {
-  const takers = new Set([takerId, ...response.activated.map((o) => o.id)])
-  const partials = new Set([response.partial, ...(response.stopResults ?? []).map((r) => r.partial)])
+  const stopResults = response.stopResults ?? []
+  const isMaker = (order, taker) => order !== null && order.id !== taker
   let fills = 0
-  for (const order of response.done) if (!takers.has(order.id)) fills++
-  for (const order of partials) if (order !== null && !takers.has(order.id)) fills++
+  // The response also holds the results of the triggered stops. They are counted
+  // one by one, because a stop can fill the order that has just triggered it
+  const ofStops = new Set()
+  for (const { order: { id }, done, partial } of stopResults) {
+    ofStops.add(id)
+    for (const order of [...done, partial]) {
+      if (order === null) continue
+      ofStops.add(order)
+      if (isMaker(order, id)) fills++
+    }
+  }
+  for (const order of [...response.done, response.partial]) {
+    // A partial with the ID of a stop is that stop, now resting
+    if (isMaker(order, takerId) && !ofStops.has(order) && !ofStops.has(order.id)) fills++
+  }
   return fills
 }
 
@@ -85,7 +98,7 @@ function generate (scenario, count) {
   const live = []
   const position = new Map()
   const stops = new Set()
-  const stats = { fills: 0, rejected: 0, mix: {} }
+  const stats = { fills: 0, rejected: 0, rejectedStops: 0, mix: {} }
   let nextId = 0
   let reference = 100000
 
@@ -213,6 +226,7 @@ function generate (scenario, count) {
     if (op.type !== 'cancel') {
       stats.fills += countFills(response, op.id ?? op.options.id)
       if (response.err !== null) stats.rejected++
+      for (const { err } of response.stopResults ?? []) if (err !== null) stats.rejectedStops++
     } else if (response === undefined) {
       throw new Error(`Canceled an order that does not exist: ${op.id}`)
     }
@@ -266,7 +280,8 @@ function simulate (scenario) {
   console.log(`  book        ${number(scenario.resting)} orders on ${number(stats.levels)} price levels`)
   console.log(`  throughput  ${number(operations.length / seconds)} operations/s, ${number(stats.fills / seconds)} fills/s`)
   console.log(`  latency     p50 ${percentile(0.5)}, p99 ${percentile(0.99)}, p99.9 ${percentile(0.999)}, max ${percentile(1)}`)
-  console.log(`  rejected    ${(stats.rejected / operations.length * 100).toFixed(1)}% (FOK not fillable, self-trade prevention...)`)
+  const stops = scenario.conditional ? `, plus ${number(stats.rejectedStops)} triggered stops` : ''
+  console.log(`  rejected    ${number(stats.rejected)} operations${stops} (FOK not fillable, self-trade prevention...)`)
 }
 
 console.log(`Node.js ${process.version}, ${os.cpus()[0]?.model.trim()}`)
