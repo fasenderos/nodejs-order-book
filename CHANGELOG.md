@@ -1,5 +1,25 @@
 # Changelog
 
+## [11.1.0](https://github.com/fasenderos/nodejs-order-book/compare/v11.0.0...v11.1.0) (2027-01-01)
+
+### Bug Fixes
+
+* keep the volume of a price level exact above 2^53 ([df6306e](https://github.com/fasenderos/nodejs-order-book/commit/df6306e1fac9bbabb0f53028af6e3226267294d1))
+* reject invalid snapshot prices and avoid slow paths of Map ([9c5aa9f](https://github.com/fasenderos/nodejs-order-book/commit/9c5aa9f668f28625cdca21810cbdfdccca348440))
+
+### Documentation
+
+* update the throughput stated in the README ([3b0bb67](https://github.com/fasenderos/nodejs-order-book/commit/3b0bb67abe60e467f21fff4ee0fdb7136497707b))
+
+### Performance Improvement
+
+* make order removal constant time and cut allocations ([3e85865](https://github.com/fasenderos/nodejs-order-book/commit/3e85865fd87084aeccc6b42899b2ca117b95168d))
+
+### Test
+
+* add a simulation of realistic order flow ([7f38033](https://github.com/fasenderos/nodejs-order-book/commit/7f38033eb052c8b3927b4b51e25036f95b69f91a))
+* count fills and rejected stops exactly in the simulation ([8e2f845](https://github.com/fasenderos/nodejs-order-book/commit/8e2f845be89c4b9c8d85793cd300232c32ab2475))
+
 ## [11.0.0](https://github.com/fasenderos/nodejs-order-book/compare/v10.2.3...v11.0.0) (2026-12-30)
 
 ### ⚠ BREAKING CHANGES
