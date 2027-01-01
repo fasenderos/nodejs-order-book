@@ -6,6 +6,8 @@ import type { LimitOrder } from "./order";
 export class OrderQueue {
 	private readonly _price: number;
 	private _volume = 0;
+	// The volume has exceeded the safe integers, so _volume may be rounded
+	private _rounded = false;
 	private _len = 0;
 	private _head: LimitOrder | undefined = undefined;
 	private _tail: LimitOrder | undefined = undefined;
@@ -26,7 +28,17 @@ export class OrderQueue {
 
 	// returns the total size of the orders in queue
 	volume(): number {
+		if (this._rounded) {
+			this._volume = 0;
+			this._rounded = false;
+			for (let o = this._head; o !== undefined; o = o.next) this.add(o.size);
+		}
 		return this._volume;
+	}
+
+	private add(size: number): void {
+		this._volume += size;
+		if (this._volume > Number.MAX_SAFE_INTEGER) this._rounded = true;
 	}
 
 	// returns top order in queue
@@ -47,7 +59,7 @@ export class OrderQueue {
 
 	// adds order to tail of the queue
 	append(order: LimitOrder): LimitOrder {
-		this._volume += order.size;
+		this.add(order.size);
 		this._len += 1;
 		order.prev = this._tail;
 		if (this._tail === undefined) this._head = order;
@@ -75,7 +87,7 @@ export class OrderQueue {
 	}
 
 	updateOrderSize(order: LimitOrder, size: number): void {
-		this._volume += size - order.size;
+		this.add(size - order.size);
 		order.size = size;
 		order.time = Date.now();
 	}

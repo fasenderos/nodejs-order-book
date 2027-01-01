@@ -7,7 +7,7 @@ import {
 	type IProcessOrder,
 	type JournalLog,
 	type OCOOrderOptions,
-	type SelfTradePreventionMode,
+	SelfTradePreventionMode,
 	Side,
 	type Snapshot,
 	type StopLimitOrderOptions,
@@ -212,6 +212,42 @@ void test("FOK is filled when the volume of the side exceeds the safe integers",
 	});
 	assert.equal(fok.err, null);
 	assert.deepEqual(ob.depth(), [[], []]);
+});
+
+void test("the volume of a level is exact after it has exceeded the safe integers", () => {
+	const ob = new OrderBook();
+	ob.limit({ id: "a", side: SELL, size: 3, price: 1 });
+	ob.limit({ id: "b", side: SELL, size: Number.MAX_SAFE_INTEGER, price: 1 });
+	ob.limit({ id: "c", side: SELL, size: 1, price: 1 });
+	ob.market({ side: BUY, size: 1 });
+	ob.cancel("b");
+	ob.cancel("c");
+	assert.deepEqual(ob.depth(), [[[1, 2]], []]);
+	const fok = { side: BUY, price: 1, timeInForce: TimeInForce.FOK };
+	assert.deepEqual(
+		ob.limit({ ...fok, id: "d", size: 3 }).err,
+		CustomError(ERROR.LIMIT_ORDER_FOK_NOT_FILLABLE),
+	);
+	assert.equal(ob.limit({ ...fok, id: "e", size: 2 }).err, null);
+});
+
+void test("FOK with STP is filled when a level has exceeded the safe integers", () => {
+	const ob = new OrderBook();
+	ob.limit({ id: "a", side: SELL, size: Number.MAX_SAFE_INTEGER, price: 1 });
+	ob.limit({ id: "b", side: SELL, size: 2, price: 1 });
+	ob.limit({ id: "c", side: SELL, size: 10, price: 2 });
+	ob.market({ side: BUY, size: Number.MAX_SAFE_INTEGER - 1 });
+	const fok = ob.limit({
+		id: "d",
+		side: BUY,
+		size: 3,
+		price: 1,
+		timeInForce: TimeInForce.FOK,
+		accountId: "taker",
+		stpMode: SelfTradePreventionMode.EXPIRE_MAKER,
+	});
+	assert.equal(fok.err, null);
+	assert.deepEqual(ob.depth(), [[[2, 10]], []]);
 });
 
 void test("a journal with a decimal size is rejected", () => {
